@@ -113,5 +113,19 @@ namespace NexusDock.ViewModels
 
         private Visibility _emptyHint = Visibility.Collapsed; public Visibility EmptyHint { get => _emptyHint; set => Set(ref _emptyHint, value); }
         public string OrientationGlyph => IsHorizontal ? "" : "";
+
+        // Connections
+        private bool _showConnections = true; public bool ShowConnections { get => _showConnections; set { if (Set(ref _showConnections, value)) Raise(nameof(ConnectionsVisibility)); } }
+        public Visibility ConnectionsVisibility => _showConnections ? Visibility.Visible : Visibility.Collapsed;
+        private Brush _wifiBrush = Brushes.Gray; public Brush WifiBrush { get => _wifiBrush; set => Set(ref _wifiBrush, value); }
+        private Brush _lanBrush = Brushes.Gray; public Brush LanBrush { get => _lanBrush; set => Set(ref _lanBrush, value); }
+        private Brush _btBrush = Brushes.Gray; public Brush BtBrush { get => _btBrush; set => Set(ref _btBrush, value); }
+        private string _wifiTip = "Wi-Fi"; public string WifiTip { get => _wifiTip; set => Set(ref _wifiTip, value); }
+        private string _lanTip = "Ethernet"; public string LanTip { get => _lanTip; set => Set(ref _lanTip, value); }
+        private string _btTip = "Bluetooth"; public string BtTip { get => _btTip; set => Set(ref _btTip, value); }
+        private Visibility _wifiVis = Visibility.Collapsed; public Visibility WifiVisibility { get => _wifiVis; set => Set(ref _wifiVis, value); }
+        private Visibility _lanVis = Visibility.Collapsed; public Visibility LanVisibility { get => _lanVis; set => Set(ref _lanVis, value); }
+        private Visibility _btVis = Visibility.Collapsed; public Visibility BtVisibility { get => _btVis; set => Set(ref _btVis, value); }
+        private string _wifiGlyph = "\uE701"; public string WifiGlyph { get => _wifiGlyph; set => Set(ref _wifiGlyph, value); }
     }
 }
