@@ -1,0 +1,182 @@
+<Window x:Class="NexusDock.Views.DockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:NexusDock.Controls"
+        Title="Nexus Dock"
+        WindowStyle="None" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
+        Topmost="True" ShowInTaskbar="False" Background="Transparent" AllowDrop="True"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI Variable Display, Segoe UI" Foreground="#EAFFFB">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome GlassFrameThickness="-1" CaptionHeight="0" ResizeBorderThickness="0"
+                      CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <FontFamily x:Key="Glyphs">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <Style x:Key="GlassButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#EAFFFB" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#33FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="FontFamily" Value="{StaticResource Glyphs}" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root">
+        <Border x:Name="TintLayer" Background="{Binding TintBrush}" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="8" />
+        <Canvas x:Name="EdgeCanvas" IsHitTestVisible="False" ClipToBounds="False" />
+
+        <StackPanel x:Name="MainStack" Orientation="{Binding PanelOrientation}" Margin="10,8">
+
+            <!-- Gauges -->
+            <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border x:Name="CpuGauge" Tag="cpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Cpu.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Cpu.Value}" Text="{Binding Cpu.Text}"
+                                     RingBrush="{Binding Cpu.Brush}" IsAlert="{Binding Cpu.IsAlert}" />
+                        <TextBlock Text="CPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="GpuGauge" Tag="gpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Gpu.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Gpu.Value}" Text="{Binding Gpu.Text}"
+                                     RingBrush="{Binding Gpu.Brush}" IsAlert="{Binding Gpu.IsAlert}" />
+                        <TextBlock Text="GPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="RamGauge" Tag="ram" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Ram.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Ram.Value}" Text="{Binding Ram.Text}"
+                                     RingBrush="{Binding Ram.Brush}" IsAlert="{Binding Ram.IsAlert}" />
+                        <TextBlock Text="RAM" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+
+            <!-- List tabs -->
+            <ItemsControl x:Name="TabsList" ItemsSource="{Binding Tabs}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="{Binding PanelOrientation}" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button x:Name="TabButton" Style="{StaticResource ToolButton}" Content="{Binding Glyph}" ToolTip="{Binding Name}"
+                                Tag="{Binding}" Click="Tab_Click" PreviewMouseDown="Tab_MouseDown" />
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                <Setter TargetName="TabButton" Property="BorderBrush"
+                                        Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Setter TargetName="TabButton" Property="Foreground"
+                                        Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Setter TargetName="TabButton" Property="Background" Value="#1AFFD60A" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+
+            <!-- Apps -->
+            <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="Drop apps here" Opacity="0.55" FontSize="12" Visibility="{Binding EmptyHint}"
+                           VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,0" />
+                <ItemsControl x:Name="AppsList" ItemsSource="{Binding Apps}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="{Binding PanelOrientation}" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid x:Name="Slot" Width="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  Height="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" Tag="{Binding}"
+                                  MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
+                                  MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
+                                  DragOver="App_DragOver" Drop="App_Drop">
+                                <Grid.RenderTransform>
+                                    <TranslateTransform />
+                                </Grid.RenderTransform>
+                                <Border x:Name="Tile" Margin="6,4,6,8" Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                        CornerRadius="{Binding DataContext.IconCorner, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <Image Source="{Binding Icon}" Margin="5" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Border>
+                                <Rectangle Height="3" RadiusX="1.5" RadiusY="1.5" VerticalAlignment="Bottom" Margin="14,0,14,2"
+                                           Fill="{Binding Underglow}" />
+                                <Ellipse x:Name="RunDot" Width="5" Height="5" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                         Margin="0,0,0,0" Visibility="Collapsed"
+                                         Fill="{Binding DataContext.PrimaryBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                    <Setter TargetName="RunDot" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <Trigger SourceName="Slot" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Tile" Property="BorderBrush"
+                                            Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <Setter TargetName="Tile" Property="Background" Value="#22FFFFFF" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Grid>
+
+            <!-- Media -->
+            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding MediaVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center" ToolTip="{Binding MediaTooltip}">
+                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+                <TextBlock Text="{Binding MediaTitle}" MaxWidth="150" TextTrimming="CharacterEllipsis" FontSize="12"
+                           VerticalAlignment="Center" Margin="2,0,6,0" Visibility="{Binding TitleVisibility}" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE892;" Click="MediaPrev_Click" ToolTip="Previous" />
+                <Button Style="{StaticResource ToolButton}" Content="{Binding PlayGlyph}" Click="MediaPlay_Click" ToolTip="Play/pause" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE893;" Click="MediaNext_Click" ToolTip="Next" />
+            </StackPanel>
+
+            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+
+            <!-- Tools -->
+            <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"
+                        ToolTip="Switch audio output" Visibility="{Binding AudioVisibility}" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
+                <Button x:Name="SettingsButton" Style="{StaticResource ToolButton}" Content="&#xE712;" Click="Settings_Click" ToolTip="Settings" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

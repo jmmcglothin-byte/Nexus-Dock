@@ -1,0 +1,275 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using NexusDock.Interop;
+
+namespace NexusDock.Services
+{
+    /// <summary>Icons, shortcuts, launching, focusing, running detection, usage seeding and recent files.</summary>
+    public static class AppCatalog
+    {
+        private static readonly ConcurrentDictionary<string, ImageSource> IconCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, string> LinkCache = new(StringComparer.OrdinalIgnoreCase);
+
+        // ---------- names & shortcuts ----------
+
+        public static string DisplayName(string path)
+        {
+            try
+            {
+                string target = ResolveTarget(path);
+                if (File.Exists(target))
+                {
+                    var info = FileVersionInfo.GetVersionInfo(target);
+                    if (!string.IsNullOrWhiteSpace(info.FileDescription) && info.FileDescription.Length <= 40 &&
+                        Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                        return info.FileDescription.Trim();
+                }
+            }
+            catch { }
+            return Path.GetFileNameWithoutExtension(path);
+        }
+
+        /// <summary>For a .lnk returns the target exe; otherwise the path itself.</summary>
+        public static string ResolveTarget(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
+            return LinkCache.GetOrAdd(path, p =>
+            {
+                try
+                {
+                    Type t = Type.GetTypeFromProgID("WScript.Shell");
+                    dynamic shell = Activator.CreateInstance(t);
+                    dynamic link = shell.CreateShortcut(p);
+                    string target = link.TargetPath as string;
+                    Marshal.FinalReleaseComObject(link);
+                    Marshal.FinalReleaseComObject(shell);
+                    return string.IsNullOrEmpty(target) ? p : target;
+                }
+                catch { return p; }
+            });
+        }
+
+        // ---------- icons ----------
+
+        public static ImageSource GetIcon(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            return IconCache.GetOrAdd(path, LoadIcon);
+        }
+
+        private static ImageSource LoadIcon(string path)
+        {
+            try
+            {
+                var info = new Native.SHFILEINFO();
+                IntPtr r = Native.SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf(info), Native.SHGFI_SYSICONINDEX);
+                if (r == IntPtr.Zero) return null;
+                Guid iidImageList = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+                if (Native.SHGetImageList(Native.SHIL_EXTRALARGE, ref iidImageList, out IntPtr himl) != 0 || himl == IntPtr.Zero)
+                    return null;
+                IntPtr hIcon = Native.ImageList_GetIcon(himl, info.iIcon, 1 /* ILD_TRANSPARENT */);
+                if (hIcon == IntPtr.Zero) return null;
+                try
+                {
+                    var src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    src.Freeze();
+                    return src;
+                }
+                finally { Native.DestroyIcon(hIcon); }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Icon load failed for " + path, ex);
+                return null;
+            }
+        }
+
+        // ---------- running apps & windows ----------
+
+        /// <summary>Lower-cased exe paths of every process we can see.</summary>
+        public static HashSet<string> RunningExePaths()
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    string path = Native.GetProcessPath((uint)p.Id);
+                    if (path != null) set.Add(path);
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return set;
+        }
+
+        /// <summary>Brings an existing top-level window of the exe to the front. Returns false if none.</summary>
+        public static bool FocusExisting(string exePath)
+        {
+            IntPtr found = IntPtr.Zero;
+            var pathCache = new Dictionary<uint, string>();
+            Native.EnumWindows((h, l) =>
+            {
+                if (!Native.IsWindowVisible(h) || Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return true;
+                if (Native.GetWindowTextLength(h) == 0) return true;
+                int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
+                Native.GetWindowThreadProcessId(h, out uint pid);
+                if (!pathCache.TryGetValue(pid, out string path))
+                    pathCache[pid] = path = Native.GetProcessPath(pid);
+                if (path != null && path.Equals(exePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = h;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (found == IntPtr.Zero) return false;
+            if (Native.IsIconic(found)) Native.ShowWindow(found, Native.SW_RESTORE);
+            Native.SetForegroundWindow(found);
+            return true;
+        }
+
+        // ---------- launching ----------
+
+        public static void Launch(string path, string args = "", string fileToOpen = null)
+        {
+            try
+            {
+                string target = ResolveTarget(path);
+                var psi = new ProcessStartInfo(fileToOpen != null ? target : path) { UseShellExecute = true };
+                if (fileToOpen != null) psi.Arguments = Quote(fileToOpen);
+                else if (!string.IsNullOrWhiteSpace(args)) psi.Arguments = args;
+                string dir = SafeDir(target);
+                if (dir != null) psi.WorkingDirectory = dir;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Launch failed: " + path, ex);
+                MessageBox.Show("Couldn't open " + Path.GetFileName(path) + ".\n\n" + ex.Message, "Nexus Dock",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        public static void OpenFileLocation(string path)
+        {
+            string target = ResolveTarget(path);
+            if (File.Exists(target))
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select," + Quote(target)) { UseShellExecute = true });
+        }
+
+        public static string Quote(string s) => s.Contains(' ') && !s.StartsWith("\"") ? "\"" + s + "\"" : s;
+
+        private static string SafeDir(string path)
+        {
+            try { string d = Path.GetDirectoryName(path); return Directory.Exists(d) ? d : null; }
+            catch { return null; }
+        }
+
+        // ---------- usage seeding (Windows' own launch counts) ----------
+
+        private static readonly HashSet<string> SeedIgnore = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "explorer.exe", "rundll32.exe", "mmc.exe", "cmd.exe", "conhost.exe", "control.exe", "SystemSettings.exe",
+            "Taskmgr.exe", "msiexec.exe", "setup.exe", "install.exe", "unins000.exe", "Update.exe", "NexusDock.exe",
+            "dllhost.exe", "regedit.exe", "notepad.exe", "consent.exe", "ApplicationFrameHost.exe"
+        };
+
+        public static Dictionary<string, int> ReadUserAssist()
+        {
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count");
+                if (key == null) return result;
+                foreach (string raw in key.GetValueNames())
+                {
+                    string name = Rot13(raw);
+                    if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    string path = ExpandKnownFolder(name);
+                    if (path == null || !File.Exists(path)) continue;
+                    if (SeedIgnore.Contains(Path.GetFileName(path))) continue;
+                    if (path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (key.GetValue(raw) is byte[] data && data.Length >= 8)
+                    {
+                        int count = BitConverter.ToInt32(data, 4);
+                        if (count > 0) result[path] = result.TryGetValue(path, out int c) ? c + count : count;
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Error("UserAssist read failed", ex); }
+            return result;
+        }
+
+        private static string ExpandKnownFolder(string name)
+        {
+            if (name.StartsWith("{") && name.Length > 38 && name[37] == '}')
+            {
+                if (Guid.TryParse(name.Substring(0, 38), out Guid g))
+                {
+                    string root = Native.KnownFolder(g);
+                    if (root == null) return null;
+                    return Path.Combine(root, name.Substring(39));
+                }
+                return null;
+            }
+            return Path.IsPathRooted(name) ? name : null;
+        }
+
+        private static string Rot13(string s)
+        {
+            var c = s.ToCharArray();
+            for (int i = 0; i < c.Length; i++)
+            {
+                char ch = c[i];
+                if (ch >= 'a' && ch <= 'z') c[i] = (char)('a' + (ch - 'a' + 13) % 26);
+                else if (ch >= 'A' && ch <= 'Z') c[i] = (char)('A' + (ch - 'A' + 13) % 26);
+            }
+            return new string(c);
+        }
+
+        // ---------- recent files per app ----------
+
+        private static readonly ConcurrentDictionary<string, string> AssocCache = new(StringComparer.OrdinalIgnoreCase);
+
+        public static List<string> RecentFilesFor(string appPath, int max = 6)
+        {
+            var list = new List<string>();
+            try
+            {
+                string exe = ResolveTarget(appPath);
+                string recent = Environment.GetFolderPath(Environment.SpecialFolder.Recent);
+                var links = new DirectoryInfo(recent).GetFiles("*.lnk")
+                    .OrderByDescending(f => f.LastWriteTimeUtc).Take(120);
+                foreach (var link in links)
+                {
+                    string target = ResolveTarget(link.FullName);
+                    if (target == link.FullName || !File.Exists(target)) continue;
+                    string ext = Path.GetExtension(target);
+                    if (string.IsNullOrEmpty(ext)) continue;
+                    string handler = AssocCache.GetOrAdd(ext, e => Native.AssociatedExe(e) ?? "");
+                    if (handler.Equals(exe, StringComparison.OrdinalIgnoreCase) && !list.Contains(target, StringComparer.OrdinalIgnoreCase))
+                    {
+                        list.Add(target);
+                        if (list.Count >= max) break;
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Error("Recent files", ex); }
+            return list;
+        }
+    }
+}

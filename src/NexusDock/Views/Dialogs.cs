@@ -1,0 +1,149 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using NexusDock.Interop;
+
+namespace NexusDock.Views
+{
+    internal static class Ui
+    {
+        public static readonly Brush Text = Make(234, 255, 251);
+        public static readonly Brush Dim = Make(150, 180, 178);
+        public static readonly Brush Danger = Make(255, 138, 128);
+        public static readonly Brush Panel = new SolidColorBrush(Color.FromArgb(250, 14, 30, 34));
+        public static readonly Brush Line = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+        public static readonly FontFamily Glyphs = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        public static readonly FontFamily Font = new FontFamily("Segoe UI Variable Text, Segoe UI");
+
+        private static Brush Make(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+
+        public static Button Button(string text, Brush border = null, Brush fg = null)
+        {
+            var b = new Button
+            {
+                Content = text,
+                Padding = new Thickness(14, 6, 14, 6),
+                Margin = new Thickness(4),
+                Foreground = fg ?? Text,
+                BorderBrush = border ?? Line,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            var style = Application.Current.TryFindResource("DialogButton") as Style;
+            if (style != null) b.Style = style;
+            return b;
+        }
+
+        /// <summary>Dark title bar + acrylic for any window (Windows 11 22H2+, harmless elsewhere).</summary>
+        public static void Glass(Window w, bool acrylic = true)
+        {
+            var hwnd = new WindowInteropHelper(w).Handle;
+            int dark = 1, backdrop = 3, corner = Native.DWMWCP_ROUND;
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            if (acrylic) Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+        }
+    }
+
+    /// <summary>"Uninstall X?" confirmation.</summary>
+    public class ConfirmDialog : Window
+    {
+        public ConfirmDialog(string name, string publisher, string size, string note)
+        {
+            Title = "Uninstall " + name;
+            Width = 380;
+            SizeToContent = SizeToContent.Height;
+            ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = Ui.Panel;
+            Foreground = Ui.Text;
+            FontFamily = Ui.Font;
+            ShowInTaskbar = false;
+            Topmost = true;
+            SourceInitialized += (s, e) => Ui.Glass(this, false);
+
+            var root = new StackPanel { Margin = new Thickness(20) };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+            head.Children.Add(new TextBlock { Text = "", FontFamily = Ui.Glyphs, FontSize = 22, Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = "Uninstall " + name + "?", FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 290, VerticalAlignment = VerticalAlignment.Center });
+            root.Children.Add(head);
+            root.Children.Add(Row("Publisher", publisher));
+            root.Children.Add(Row("Size on disk", size));
+            root.Children.Add(new TextBlock { Text = note, Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 16), FontSize = 12 });
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = Ui.Button("Cancel");
+            cancel.IsCancel = true;
+            cancel.Click += (s, e) => { DialogResult = false; };
+            var ok = Ui.Button("Uninstall", Ui.Danger, Ui.Danger);
+            ok.Click += (s, e) => { DialogResult = true; };
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(ok);
+            root.Children.Add(buttons);
+            Content = root;
+        }
+
+        private static Grid Row(string k, string v)
+        {
+            var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var a = new TextBlock { Text = k, Foreground = Ui.Dim };
+            var b = new TextBlock { Text = v ?? "Unknown" };
+            Grid.SetColumn(b, 1);
+            g.Children.Add(a);
+            g.Children.Add(b);
+            return g;
+        }
+    }
+
+    /// <summary>Small click-through temperature readout shown while a full-screen game is running.</summary>
+    public class MiniOverlay : Window
+    {
+        private readonly TextBlock _text;
+        public IntPtr Handle { get; private set; }
+
+        public MiniOverlay()
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+            SizeToContent = SizeToContent.WidthAndHeight;
+            ResizeMode = ResizeMode.NoResize;
+            _text = new TextBlock { Text = "CPU --   GPU --   RAM --", Foreground = Ui.Text, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
+            Content = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(170, 8, 22, 26)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(90, 46, 230, 201)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 4, 10, 4),
+                Child = _text
+            };
+            SourceInitialized += (s, e) =>
+            {
+                Handle = new WindowInteropHelper(this).Handle;
+                int ex = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
+                Native.SetWindowLong(Handle, Native.GWL_EXSTYLE,
+                    ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            };
+        }
+
+        public void SetText(string text) => _text.Text = text;
+
+        public void ShowAt(string corner)
+        {
+            Show();
+            UpdateLayout();
+            double w = SystemParameters.PrimaryScreenWidth, h = SystemParameters.PrimaryScreenHeight, m = 12;
+            Left = corner.EndsWith("Left") ? m : w - ActualWidth - m;
+            Top = corner.StartsWith("Bottom") ? h - ActualHeight - m : m;
+        }
+    }
+}

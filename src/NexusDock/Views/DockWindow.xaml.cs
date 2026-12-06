@@ -1,0 +1,1030 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using NexusDock.Interop;
+using NexusDock.Models;
+using NexusDock.Services;
+using NexusDock.ViewModels;
+using WinForms = System.Windows.Forms;
+
+namespace NexusDock.Views
+{
+    public partial class DockWindow : Window
+    {
+        public Settings S { get; private set; }
+        private readonly DockViewModel VM = new DockViewModel();
+
+        private readonly SensorClient _sensors = new SensorClient();
+        private readonly TaskbarService _taskbar = new TaskbarService();
+        private readonly MediaService _media = new MediaService();
+        private readonly SignalRgbService _srgb = new SignalRgbService();
+        private GameModeService _game;
+        private MiniOverlay _overlay;
+        private SettingsWindow _settingsWindow;
+        private WinForms.NotifyIcon _tray;
+
+        private readonly DispatcherTimer _runningTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        private readonly DispatcherTimer _profileTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        private readonly DispatcherTimer _lightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        private readonly HashSet<string> _profilesActive = new HashSet<string>();
+
+        private IntPtr _hwnd;
+        private bool _noBackdrop;
+        private bool _hiddenByUser;
+        private readonly Ellipse[] _edgeDots = new Ellipse[SignalRgbService.EdgeLeds];
+        private bool _lightsWereStreaming;
+        private string _effectBeforeOverride;
+        private bool _alertEffectActive;
+        private string _helperStatus = "";
+        private Color _primary = Color.FromRgb(0x2E, 0xE6, 0xC9), _accent = Color.FromRgb(0xFF, 0xD6, 0x0A);
+        private static readonly Color AlertRed = Color.FromRgb(255, 77, 77);
+
+        public DockWindow(Settings settings)
+        {
+            S = settings;
+            InitializeComponent();
+            DataContext = VM;
+
+            SourceInitialized += OnSourceInitialized;
+            Loaded += (s, e) => Reposition();
+            SizeChanged += (s, e) => { Reposition(); LayoutEdgeDots(); };
+            DragOver += Window_DragOver;
+            Drop += Window_Drop;
+
+            foreach (var g in new[] { CpuGauge, GpuGauge, RamGauge })
+            {
+                g.MouseLeftButtonUp += Gauge_Click;
+                g.ToolTipOpening += Gauge_ToolTipOpening;
+                ToolTipService.SetInitialShowDelay(g, 400);
+            }
+
+            for (int i = 0; i < _edgeDots.Length; i++)
+            {
+                _edgeDots[i] = new Ellipse
+                {
+                    Width = 5, Height = 5, Fill = new SolidColorBrush(_primary), Opacity = 0.55,
+                    Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 7, Color = _primary, Opacity = 0.9 }
+                };
+                EdgeCanvas.Children.Add(_edgeDots[i]);
+            }
+
+            _sensors.Updated += d => Dispatcher.BeginInvoke(new Action(() => OnSensors(d)));
+            _media.Changed += () => Dispatcher.BeginInvoke(new Action(OnMediaChanged));
+            _runningTimer.Tick += async (s, e) => await RefreshRunningAsync();
+            _profileTimer.Tick += (s, e) => CheckProfiles();
+            _lightTimer.Tick += (s, e) => RenderLights();
+
+            _game = new GameModeService(() => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero });
+            _game.Entered += OnGameEntered;
+            _game.Exited += OnGameExited;
+
+            SetupTray();
+            ApplySettings();
+            RebuildTabs();
+            RebuildApps();
+
+            _sensors.Start();
+            _ = _media.StartAsync();
+            _runningTimer.Start();
+            _profileTimer.Start();
+            CheckProfiles();
+
+            if (!S.Seeded) _ = SeedUsageAsync();
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += (s, e) =>
+            {
+                if (S.UseWallpaperColors && e.Category == Microsoft.Win32.UserPreferenceCategory.Desktop)
+                    Dispatcher.BeginInvoke(new Action(ApplyColors));
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => Dispatcher.BeginInvoke(new Action(Reposition));
+        }
+
+        // =====================================================================
+        // Window setup: glass, tool window, hotkeys
+        // =====================================================================
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            var src = HwndSource.FromHwnd(_hwnd);
+            src.CompositionTarget.BackgroundColor = Colors.Transparent;
+            src.AddHook(WndProc);
+
+            int ex = Native.GetWindowLong(_hwnd, Native.GWL_EXSTYLE);
+            Native.SetWindowLong(_hwnd, Native.GWL_EXSTYLE, (ex | Native.WS_EX_TOOLWINDOW) & ~Native.WS_EX_APPWINDOW);
+
+            int dark = 1, corner = Native.DWMWCP_ROUND, backdrop = Native.DWMSBT_TRANSIENTWINDOW;
+            Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            int hr = Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            _noBackdrop = hr != 0 || Environment.OSVersion.Version.Build < 22621;
+            if (_noBackdrop) Log.Info("Acrylic backdrop unavailable (needs Windows 11 22H2+); using a solid tint");
+            ApplyTint();
+
+            Native.RegisterHotKey(_hwnd, 1, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'T');
+            Native.RegisterHotKey(_hwnd, 2, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'D');
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Native.WM_HOTKEY)
+            {
+                int id = wParam.ToInt32();
+                if (id == 1) _taskbar.Peek();
+                else if (id == 2) ToggleDock();
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+
+        public void ToggleDock()
+        {
+            _hiddenByUser = IsVisible;
+            if (IsVisible) Hide();
+            else if (!_game.Active) { Show(); Reposition(); }
+        }
+
+        private void Reposition()
+        {
+            if (!IsLoaded) return;
+            bool fullScreenArea = S.AutoHideTaskbar;
+            Rect area = fullScreenArea
+                ? new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
+                : SystemParameters.WorkArea;
+            const double margin = 8;
+            if (!S.Vertical)
+            {
+                Left = area.Left + (area.Width - ActualWidth) / 2;
+                Top = S.HorizontalEdge == "Top" ? area.Top + margin : area.Bottom - ActualHeight - margin;
+            }
+            else
+            {
+                Top = area.Top + (area.Height - ActualHeight) / 2;
+                Left = S.VerticalEdge == "Right" ? area.Right - ActualWidth - margin : area.Left + margin;
+            }
+        }
+
+        private PlacementMode PopupPlacement()
+        {
+            if (!S.Vertical) return S.HorizontalEdge == "Top" ? PlacementMode.Bottom : PlacementMode.Top;
+            return S.VerticalEdge == "Right" ? PlacementMode.Left : PlacementMode.Right;
+        }
+
+        // =====================================================================
+        // Settings
+        // =====================================================================
+
+        public void SaveSettings() => SettingsStore.Save(S);
+
+        public void ReplaceSettings(Settings s)
+        {
+            S = s;
+            SaveSettings();
+            ApplySettings();
+            RebuildTabs();
+            RebuildApps();
+        }
+
+        public void ApplySettings()
+        {
+            VM.PanelOrientation = S.Vertical ? Orientation.Vertical : Orientation.Horizontal;
+            VM.IconSize = S.IconSize;
+            VM.ShowMedia = S.ShowMedia;
+            VM.ShowAudio = S.ShowAudio;
+            foreach (var d in _edgeDots) d.Visibility = S.EdgeGlow ? Visibility.Visible : Visibility.Collapsed;
+            ApplyColors();
+            ApplyTint();
+
+            _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
+            _game.SetEnabled(S.GameModeEnabled);
+
+            if (S.SignalRgbEnabled) { _srgb.Start(); _lightTimer.Start(); }
+            else { _srgb.Stop(); _lightTimer.Stop(); _lightsWereStreaming = true; RenderLights(); }
+
+            StartupService.SetStartWithWindows(S.StartWithWindows);
+            Dispatcher.BeginInvoke(new Action(() => { Reposition(); LayoutEdgeDots(); }), DispatcherPriority.Loaded);
+        }
+
+        private void ApplyColors()
+        {
+            _primary = ParseColor(S.PrimaryColor, Color.FromRgb(0x2E, 0xE6, 0xC9));
+            _accent = ParseColor(S.AccentColor, Color.FromRgb(0xFF, 0xD6, 0x0A));
+            if (S.UseWallpaperColors)
+            {
+                var wc = WallpaperColors.Extract();
+                if (wc.HasValue) { _primary = wc.Value.primary; _accent = wc.Value.accent; }
+            }
+            VM.PrimaryBrush = Frozen(_primary);
+            VM.AccentBrush = Frozen(_accent);
+            _lightsWereStreaming = true; // force a repaint of the default light colors
+            RenderLights();
+        }
+
+        private void ApplyTint()
+        {
+            double alpha = _noBackdrop ? Math.Max(0.88, S.Tint) : S.Tint;
+            VM.TintBrush = Frozen(Color.FromArgb((byte)(alpha * 255), 8, 22, 26));
+        }
+
+        public static Color ParseColor(string hex, Color fallback)
+        {
+            try { return (Color)ColorConverter.ConvertFromString(hex); } catch { return fallback; }
+        }
+
+        private static SolidColorBrush Frozen(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        // =====================================================================
+        // Tabs & apps
+        // =====================================================================
+
+        public void RebuildTabs()
+        {
+            VM.Tabs.Clear();
+            VM.Tabs.Add(new TabVM { Id = Settings.TopListId, Name = "Top used (middle-click to open all)", Glyph = "", IsActive = S.ActiveList == Settings.TopListId });
+            foreach (var l in S.Lists)
+                VM.Tabs.Add(new TabVM { Id = l.Id, Name = l.Name + " (middle-click to open all)", Glyph = l.Glyph, IsActive = S.ActiveList == l.Id });
+        }
+
+        private List<AppEntry> EntriesFor(string listId)
+        {
+            if (listId == Settings.TopListId)
+            {
+                return S.LaunchCounts
+                    .Where(kv => !S.HiddenFromTop.Contains(kv.Key, StringComparer.OrdinalIgnoreCase) && File.Exists(kv.Key))
+                    .OrderByDescending(kv => kv.Value)
+                    .Take(S.TopCount)
+                    .Select(kv => new AppEntry { Path = kv.Key, Name = AppCatalog.DisplayName(kv.Key) })
+                    .ToList();
+            }
+            return S.Lists.FirstOrDefault(l => l.Id == listId)?.Apps ?? new List<AppEntry>();
+        }
+
+        public void RebuildApps()
+        {
+            VM.Apps.Clear();
+            int slot = 0;
+            foreach (var entry in EntriesFor(S.ActiveList))
+            {
+                if (string.IsNullOrEmpty(entry.Name)) entry.Name = AppCatalog.DisplayName(entry.Path);
+                var item = new AppItemVM(entry, AppCatalog.ResolveTarget(entry.Path)) { Slot = slot++ };
+                VM.Apps.Add(item);
+                Task.Run(() => AppCatalog.GetIcon(entry.Path)).ContinueWith(t =>
+                {
+                    if (t.Result != null) item.Icon = t.Result;
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+            VM.EmptyHint = VM.Apps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _ = RefreshRunningAsync();
+            _lightsWereStreaming = true;
+            RenderLights();
+        }
+
+        private void SwitchList(string id)
+        {
+            S.ActiveList = id;
+            foreach (var t in VM.Tabs) t.IsActive = t.Id == id;
+            SaveSettings();
+            RebuildApps();
+        }
+
+        private void Tab_Click(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).Tag is TabVM tab) SwitchList(tab.Id);
+        }
+
+        private void Tab_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Middle || !(((FrameworkElement)sender).Tag is TabVM tab)) return;
+            e.Handled = true;
+            var running = AppCatalog.RunningExePaths();
+            foreach (var entry in EntriesFor(tab.Id))
+                if (!running.Contains(AppCatalog.ResolveTarget(entry.Path))) AppCatalog.Launch(entry.Path, entry.Args);
+        }
+
+        private async Task RefreshRunningAsync()
+        {
+            var running = await Task.Run(() => AppCatalog.RunningExePaths());
+            foreach (var a in VM.Apps) a.IsRunning = running.Contains(a.ExePath);
+        }
+
+        private async Task SeedUsageAsync()
+        {
+            var counts = await Task.Run(() => AppCatalog.ReadUserAssist());
+            foreach (var kv in counts.OrderByDescending(k => k.Value).Take(20))
+                if (!S.LaunchCounts.ContainsKey(kv.Key)) S.LaunchCounts[kv.Key] = kv.Value;
+            S.Seeded = true;
+            SaveSettings();
+            if (S.ActiveList == Settings.TopListId) RebuildApps();
+            Log.Info($"Seeded {counts.Count} apps from Windows usage history");
+        }
+
+        private void CountLaunch(string path)
+        {
+            S.LaunchCounts[path] = S.LaunchCounts.TryGetValue(path, out int c) ? c + 1 : 1;
+            SaveSettings();
+        }
+
+        private void CheckProfiles()
+        {
+            int hour = DateTime.Now.Hour;
+            foreach (var l in S.Lists)
+            {
+                if (!l.ActiveFrom.HasValue || !l.ActiveTo.HasValue) { _profilesActive.Remove(l.Id); continue; }
+                int from = l.ActiveFrom.Value, to = l.ActiveTo.Value;
+                bool inside = from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+                if (inside && _profilesActive.Add(l.Id) && S.ActiveList != l.Id) SwitchList(l.Id);
+                else if (!inside) _profilesActive.Remove(l.Id);
+            }
+        }
+
+        // ---------- app clicks ----------
+
+        private void App_LeftUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!(((FrameworkElement)sender).Tag is AppItemVM app)) return;
+            CloseRecentPopup();
+            bool forceNew = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            if (!forceNew && app.IsRunning && AppCatalog.FocusExisting(app.ExePath)) return;
+            AppCatalog.Launch(app.Path, app.Entry.Args);
+            CountLaunch(app.Path);
+            Bounce((FrameworkElement)sender);
+            app.IsRunning = true;
+        }
+
+        private void Bounce(FrameworkElement slot)
+        {
+            if (!(slot.RenderTransform is TranslateTransform tt)) return;
+            double up = S.Vertical ? 0 : (S.HorizontalEdge == "Top" ? 8 : -8);
+            double side = !S.Vertical ? 0 : (S.VerticalEdge == "Right" ? -8 : 8);
+            var dp = S.Vertical ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+            double amount = S.Vertical ? side : up;
+            var anim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(650) };
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(amount, KeyTime.FromPercent(0.3), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(0.6), new QuadraticEase { EasingMode = EasingMode.EaseIn }));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(amount / 3, KeyTime.FromPercent(0.8)));
+            anim.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(1.0)));
+            tt.BeginAnimation(dp, anim);
+        }
+
+        private void App_RightUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!(((FrameworkElement)sender).Tag is AppItemVM app)) return;
+            e.Handled = true;
+            CloseRecentPopup();
+            ShowAppMenu((FrameworkElement)sender, app);
+        }
+
+        private void ShowAppMenu(FrameworkElement target, AppItemVM app)
+        {
+            var popup = NewPopup(target);
+            var stack = new StackPanel { MinWidth = 210 };
+            stack.Children.Add(new TextBlock { Text = app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6), TextTrimming = TextTrimming.CharacterEllipsis });
+
+            void Item(string glyph, string text, Action act, bool danger = false, double indent = 0)
+            {
+                var b = MenuButton(glyph, text, danger, indent);
+                b.Click += (s, e) => { popup.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+
+            Item("", "Open", () => { if (!(app.IsRunning && AppCatalog.FocusExisting(app.ExePath))) { AppCatalog.Launch(app.Path, app.Entry.Args); CountLaunch(app.Path); } });
+            Item("", "Open new window", () => { AppCatalog.Launch(app.Path, app.Entry.Args); CountLaunch(app.Path); });
+            stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
+            foreach (var list in S.Lists.Where(l => l.Id != S.ActiveList))
+            {
+                var l = list;
+                Item(l.Glyph, l.Name, () => AddToList(l, app.Path), indent: 14);
+            }
+            Item("", "New list…", () =>
+            {
+                var l = new AppList { Name = "List " + (S.Lists.Count + 1), Glyph = "" };
+                S.Lists.Add(l);
+                AddToList(l, app.Path);
+                RebuildTabs();
+            }, indent: 14);
+            Item("", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
+            Item("", "Remove from dock", () => RemoveFromCurrent(app));
+
+            var uninstall = UninstallService.Find(app.Path);
+            if (uninstall != null)
+                Item("", "Uninstall…", () => ConfirmUninstall(app, uninstall), danger: true);
+
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void AddToList(AppList list, string path)
+        {
+            if (!list.Apps.Any(a => a.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                list.Apps.Add(new AppEntry { Path = path, Name = AppCatalog.DisplayName(path) });
+            SaveSettings();
+            Notify($"Added to {list.Name}");
+        }
+
+        private void RemoveFromCurrent(AppItemVM app)
+        {
+            if (S.ActiveList == Settings.TopListId)
+            {
+                if (!S.HiddenFromTop.Contains(app.Path, StringComparer.OrdinalIgnoreCase)) S.HiddenFromTop.Add(app.Path);
+            }
+            else
+            {
+                S.Lists.FirstOrDefault(l => l.Id == S.ActiveList)?.Apps
+                    .RemoveAll(a => a.Path.Equals(app.Path, StringComparison.OrdinalIgnoreCase));
+            }
+            SaveSettings();
+            RebuildApps();
+        }
+
+        private async void ConfirmUninstall(AppItemVM app, UninstallInfo info)
+        {
+            var dlg = new ConfirmDialog(info.DisplayName, info.Publisher, info.SizeText,
+                info.IsStoreApp ? "This Microsoft Store app will be removed for your account."
+                                : "The app's own uninstaller will run. Windows may ask for admin approval.") { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            try
+            {
+                Notify($"Uninstalling {info.DisplayName}…");
+                bool gone = await UninstallService.UninstallAsync(info, app.Path);
+                if (gone)
+                {
+                    foreach (var l in S.Lists) l.Apps.RemoveAll(a => a.Path.Equals(app.Path, StringComparison.OrdinalIgnoreCase));
+                    S.LaunchCounts.Remove(app.Path);
+                    SaveSettings();
+                    RebuildApps();
+                    Notify($"{info.DisplayName} uninstalled");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Uninstall", ex);
+                MessageBox.Show(this, "The uninstall didn't finish: " + ex.Message, "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        // ---------- recent files on hover ----------
+
+        private Popup _recentPopup;
+        private FrameworkElement _recentTarget;
+        private readonly DispatcherTimer _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+        private readonly DispatcherTimer _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        private bool _hoverWired;
+
+        private void App_MouseEnter(object sender, MouseEventArgs e)
+        {
+            WireHover();
+            _recentTarget = (FrameworkElement)sender;
+            _hoverTimer.Stop();
+            _hoverTimer.Start();
+        }
+
+        private void App_MouseLeave(object sender, MouseEventArgs e)
+        {
+            _hoverTimer.Stop();
+            _hoverCloseTimer.Start();
+        }
+
+        private void WireHover()
+        {
+            if (_hoverWired) return;
+            _hoverWired = true;
+            _hoverTimer.Tick += async (s, e) =>
+            {
+                _hoverTimer.Stop();
+                var target = _recentTarget;
+                if (target == null || !target.IsMouseOver || !(target.Tag is AppItemVM app)) return;
+                var files = await Task.Run(() => AppCatalog.RecentFilesFor(app.Path));
+                if (files.Count == 0 || !target.IsMouseOver) return;
+                ShowRecent(target, app, files);
+            };
+            _hoverCloseTimer.Tick += (s, e) =>
+            {
+                if (_recentPopup == null) { _hoverCloseTimer.Stop(); return; }
+                bool overPopup = _recentPopup.Child?.IsMouseOver == true;
+                bool overTarget = _recentTarget?.IsMouseOver == true;
+                if (!overPopup && !overTarget) CloseRecentPopup();
+            };
+        }
+
+        private void ShowRecent(FrameworkElement target, AppItemVM app, List<string> files)
+        {
+            CloseRecentPopup();
+            var stack = new StackPanel { MinWidth = 220, MaxWidth = 320 };
+            stack.Children.Add(new TextBlock { Text = "Recent in " + app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            _recentPopup = NewPopup(target);
+            _recentPopup.StaysOpen = true;
+            foreach (var f in files)
+            {
+                string file = f;
+                var b = MenuButton("", System.IO.Path.GetFileName(file));
+                b.ToolTip = file;
+                b.Click += (s, e) => { CloseRecentPopup(); AppCatalog.Launch(app.Path, fileToOpen: file); CountLaunch(app.Path); };
+                stack.Children.Add(b);
+            }
+            _recentPopup.Child = PopupChrome(stack);
+            _recentPopup.Child.MouseLeave += (s, e) => _hoverCloseTimer.Start();
+            _recentPopup.IsOpen = true;
+            _hoverCloseTimer.Start();
+        }
+
+        private void CloseRecentPopup()
+        {
+            _hoverCloseTimer.Stop();
+            if (_recentPopup != null) { _recentPopup.IsOpen = false; _recentPopup = null; }
+        }
+
+        // ---------- drag & drop ----------
+
+        private void App_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void App_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            if (!(((FrameworkElement)sender).Tag is AppItemVM app) || !(e.Data.GetData(DataFormats.FileDrop) is string[] files)) return;
+            foreach (var f in files) AppCatalog.Launch(app.Path, fileToOpen: f);
+            CountLaunch(app.Path);
+        }
+
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            if (!(e.Data.GetData(DataFormats.FileDrop) is string[] files)) return;
+            var pinnable = files.Where(f => new[] { ".exe", ".lnk", ".url", ".bat", ".cmd" }
+                .Contains(System.IO.Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToList();
+            if (pinnable.Count == 0) return;
+
+            AppList target = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList);
+            if (target == null)
+            {
+                target = S.Lists.FirstOrDefault(l => l.Name == "Pinned");
+                if (target == null)
+                {
+                    target = new AppList { Name = "Pinned", Glyph = "" };
+                    S.Lists.Insert(0, target);
+                }
+            }
+            foreach (var f in pinnable)
+                if (!target.Apps.Any(a => a.Path.Equals(f, StringComparison.OrdinalIgnoreCase)))
+                    target.Apps.Add(new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) });
+            SaveSettings();
+            if (S.ActiveList != target.Id) { S.ActiveList = target.Id; RebuildTabs(); }
+            RebuildApps();
+        }
+
+        // =====================================================================
+        // Sensors, gauges, alerts
+        // =====================================================================
+
+        private SensorData _last = new SensorData();
+
+        private void OnSensors(SensorData d)
+        {
+            _last = d;
+            _helperStatus = _sensors.HelperStatus;
+
+            UpdateGauge(VM.Cpu, d.CpuTemp, d.CpuTemp.HasValue ? d.CpuTemp.Value / 100 : (d.CpuLoad ?? 0) / 100,
+                d.CpuTemp.HasValue ? $"{d.CpuTemp:0}°" : "--", S.CpuLimit,
+                $"{d.CpuName ?? "CPU"}\nTemperature: {Fmt(d.CpuTemp, "°C")}   Load: {Fmt(d.CpuLoad, "%")}" +
+                (d.CpuClockGhz.HasValue ? $"   {d.CpuClockGhz:0.0} GHz" : ""));
+
+            UpdateGauge(VM.Gpu, d.GpuTemp, (d.GpuTemp ?? 0) / 100,
+                d.GpuTemp.HasValue ? $"{d.GpuTemp:0}°" : "--", S.GpuLimit,
+                $"{d.GpuName ?? "GPU"}\nTemperature: {Fmt(d.GpuTemp, "°C")}   Load: {Fmt(d.GpuLoad, "%")}");
+
+            UpdateGauge(VM.Ram, d.RamLoad, (d.RamLoad ?? 0) / 100,
+                d.RamLoad.HasValue ? $"{d.RamLoad:0}%" : "--", S.RamLimit,
+                $"Memory\nIn use: {Fmt(d.RamUsedGb, " GB", "0.0")} of {Fmt(d.RamTotalGb, " GB", "0")}   Load: {Fmt(d.RamLoad, "%")}" +
+                (d.RamTemp.HasValue ? $"\nRAM temperature: {d.RamTemp:0}°C" : "\nRAM temperature: no sensor on these modules"));
+
+            if (!_sensors.HelperConnected)
+            {
+                VM.Cpu.Detail += "\n\n" + _helperStatus;
+                VM.Gpu.Detail += "\n\n" + _helperStatus;
+            }
+
+            UpdateAlertEffect();
+            _overlay?.SetText($"CPU {Fmt(d.CpuTemp, "°")}   GPU {Fmt(d.GpuTemp, "°")}   RAM {Fmt(d.RamLoad, "%")}");
+        }
+
+        private static string Fmt(double? v, string unit, string format = "0") => v.HasValue ? v.Value.ToString(format) + unit : "--";
+
+        private void UpdateGauge(GaugeVM g, double? reading, double fill, string text, double limit, string detail)
+        {
+            g.Reading = reading;
+            g.Value = Math.Clamp(fill, 0, 1);
+            g.Text = text;
+            g.Detail = detail;
+            if (reading.HasValue) g.Push(reading.Value);
+
+            bool over = S.AlertsEnabled && reading.HasValue && reading.Value >= limit;
+            g.OverLimitSeconds = over ? g.OverLimitSeconds + 1 : 0;
+            bool alert = g.OverLimitSeconds >= 5;
+            if (alert && !g.IsAlert && (DateTime.Now - g.LastNotified).TotalMinutes >= 2)
+            {
+                g.LastNotified = DateTime.Now;
+                string unit = g.Kind == "ram" ? "%" : "°C";
+                Notify($"{g.Label} is at {reading:0}{unit} (your limit is {limit:0}{unit})", warning: true);
+            }
+            g.IsAlert = alert;
+
+            // Teal when comfortable, accent (yellow) within 15 of the limit, red at the limit.
+            if (!(S.SignalRgbEnabled && S.ZoneRings && _srgb.IsStreaming))
+            {
+                Color c = !reading.HasValue ? _primary : reading.Value >= limit ? AlertRed : reading.Value >= limit - 15 ? _accent : _primary;
+                if (!(g.Brush is SolidColorBrush sb) || sb.Color != c) g.Brush = Frozen(c);
+            }
+        }
+
+        private void UpdateAlertEffect()
+        {
+            if (!S.SignalRgbEnabled || string.IsNullOrWhiteSpace(S.AlertEffect)) return;
+            bool anyAlert = VM.Cpu.IsAlert || VM.Gpu.IsAlert || VM.Ram.IsAlert;
+            if (anyAlert && !_alertEffectActive)
+            {
+                _alertEffectActive = true;
+                _ = OverrideEffectAsync(S.AlertEffect);
+            }
+            else if (!anyAlert && _alertEffectActive)
+            {
+                _alertEffectActive = false;
+                RestoreEffect(_game.Active && !string.IsNullOrWhiteSpace(S.GameEffect) ? S.GameEffect : null);
+            }
+        }
+
+        private async Task OverrideEffectAsync(string effect)
+        {
+            if (_effectBeforeOverride == null)
+                _effectBeforeOverride = await SignalRgbService.GetCurrentEffectAsync() ?? S.NormalEffect;
+            SignalRgbService.ApplyEffect(effect);
+        }
+
+        private void RestoreEffect(string instead = null)
+        {
+            if (!string.IsNullOrWhiteSpace(instead)) { SignalRgbService.ApplyEffect(instead); return; }
+            string back = _effectBeforeOverride ?? S.NormalEffect;
+            _effectBeforeOverride = null;
+            if (!string.IsNullOrWhiteSpace(back)) SignalRgbService.ApplyEffect(back);
+        }
+
+        // ---------- gauge popups ----------
+
+        private void Gauge_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            var el = (FrameworkElement)sender;
+            GaugeVM g = GaugeFor(el);
+            var panel = new StackPanel { Margin = new Thickness(2) };
+            panel.Children.Add(new TextBlock { Text = g.Detail, Foreground = Brushes.White, FontSize = 12 });
+            panel.Children.Add(Sparkline(g, 220, 46));
+            panel.Children.Add(new TextBlock { Text = "Last 10 minutes · click for top apps", Opacity = 0.6, FontSize = 11, Foreground = Brushes.White });
+            el.ToolTip = new ToolTip
+            {
+                Content = panel,
+                Background = new SolidColorBrush(Color.FromArgb(240, 16, 36, 40)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+                Foreground = Brushes.White
+            };
+        }
+
+        private GaugeVM GaugeFor(FrameworkElement el) => (string)el.Tag == "gpu" ? VM.Gpu : (string)el.Tag == "ram" ? VM.Ram : VM.Cpu;
+
+        private FrameworkElement Sparkline(GaugeVM g, double w, double h)
+        {
+            var canvas = new Canvas { Width = w, Height = h, Margin = new Thickness(0, 6, 0, 4) };
+            canvas.Children.Add(new Rectangle { Width = w, Height = h, Fill = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255)), RadiusX = 4, RadiusY = 4 });
+            var data = g.History.ToArray();
+            if (data.Length >= 2)
+            {
+                double min = Math.Min(data.Min(), 20), max = Math.Max(data.Max(), g.Kind == "ram" ? 100 : 90);
+                var line = new Polyline { Stroke = g.Brush, StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round };
+                for (int i = 0; i < data.Length; i++)
+                    line.Points.Add(new Point(i * (w - 4) / (data.Length - 1) + 2, h - 3 - (data[i] - min) / (max - min) * (h - 6)));
+                canvas.Children.Add(line);
+            }
+            return canvas;
+        }
+
+        private void Gauge_Click(object sender, MouseButtonEventArgs e)
+        {
+            var el = (FrameworkElement)sender;
+            GaugeVM g = GaugeFor(el);
+            var popup = NewPopup(el);
+            var stack = new StackPanel { Width = 250 };
+            stack.Children.Add(new TextBlock { Text = g.Detail, FontSize = 12, Margin = new Thickness(6, 2, 6, 0), TextWrapping = TextWrapping.Wrap });
+            var spark = Sparkline(g, 236, 50);
+            spark.Margin = new Thickness(6, 6, 6, 6);
+            stack.Children.Add(spark);
+            stack.Children.Add(new TextBlock { Text = "Who's hogging it?", Opacity = 0.65, FontSize = 12, Margin = new Thickness(6, 4, 6, 2) });
+            var list = new StackPanel();
+            list.Children.Add(new TextBlock { Text = "Measuring…", Opacity = 0.6, Margin = new Thickness(6, 4, 6, 4) });
+            stack.Children.Add(list);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+            _ = FillHogsAsync(g.Kind, list);
+        }
+
+        private async Task FillHogsAsync(string kind, StackPanel list)
+        {
+            var top = await Task.Run(() => kind == "ram" ? ProcessStats.TopRam() : kind == "gpu" ? ProcessStats.TopGpu() : ProcessStats.TopCpu());
+            list.Children.Clear();
+            if (top.Count == 0) { list.Children.Add(new TextBlock { Text = "Nothing to show", Opacity = 0.6, Margin = new Thickness(6, 4, 6, 4) }); return; }
+            foreach (var p in top)
+            {
+                var row = new Grid { Margin = new Thickness(6, 2, 2, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var name = new TextBlock { Text = p.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                var val = new TextBlock { Text = p.Value, Opacity = 0.75, Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                var end = new Button { Content = "End", Padding = new Thickness(10, 3, 10, 3), Style = (Style)FindResource("GlassButton"),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(160, 255, 120, 110)), Foreground = new SolidColorBrush(Color.FromRgb(255, 138, 128)) };
+                string procName = p.Name;
+                end.Click += async (s, e) =>
+                {
+                    int n = ProcessStats.EndByName(procName);
+                    Notify(n > 0 ? $"Ended {procName}" : $"Couldn't end {procName} (it may need admin rights)");
+                    await FillHogsAsync(kind, list);
+                };
+                Grid.SetColumn(val, 1);
+                Grid.SetColumn(end, 2);
+                row.Children.Add(name); row.Children.Add(val); row.Children.Add(end);
+                list.Children.Add(row);
+            }
+        }
+
+        // =====================================================================
+        // Media, audio, orientation, settings buttons
+        // =====================================================================
+
+        private void OnMediaChanged()
+        {
+            VM.HasMedia = _media.HasSession && !string.IsNullOrWhiteSpace(_media.Title);
+            VM.MediaTitle = string.IsNullOrWhiteSpace(_media.Artist) ? _media.Title : $"{_media.Title} — {_media.Artist}";
+            VM.MediaTooltip = VM.MediaTitle;
+            VM.PlayGlyph = _media.IsPlaying ? "" : "";
+        }
+
+        private void MediaPrev_Click(object sender, RoutedEventArgs e) => _media.Previous();
+        private void MediaPlay_Click(object sender, RoutedEventArgs e) => _media.PlayPause();
+        private void MediaNext_Click(object sender, RoutedEventArgs e) => _media.Next();
+
+        private void Audio_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(AudioButton);
+            var stack = new StackPanel { MinWidth = 230 };
+            stack.Children.Add(new TextBlock { Text = "Play sound through", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            foreach (var dev in AudioService.GetOutputs())
+            {
+                var d = dev;
+                var b = MenuButton(d.IsDefault ? "" : "", d.Name);
+                if (d.IsDefault) b.Foreground = VM.AccentBrush;
+                b.Click += (s, a) =>
+                {
+                    popup.IsOpen = false;
+                    if (!AudioService.SetDefault(d.Id)) Notify("Couldn't switch the audio device");
+                };
+                stack.Children.Add(b);
+            }
+            if (stack.Children.Count == 1) stack.Children.Add(new TextBlock { Text = "No playback devices found", Margin = new Thickness(8) });
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void Orientation_Click(object sender, RoutedEventArgs e)
+        {
+            S.Vertical = !S.Vertical;
+            SaveSettings();
+            ApplySettings();
+        }
+
+        private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+
+        public void OpenSettings()
+        {
+            if (_settingsWindow != null && _settingsWindow.IsLoaded) { _settingsWindow.Activate(); return; }
+            _settingsWindow = new SettingsWindow(this);
+            _settingsWindow.Show();
+        }
+
+        public string SensorStatus => _sensors.HelperConnected ? "Connected" : _helperStatus;
+        public bool SignalRgbStreaming => _srgb.IsStreaming;
+
+        // =====================================================================
+        // Game mode
+        // =====================================================================
+
+        private void OnGameEntered()
+        {
+            Hide();
+            if (S.GameOverlay)
+            {
+                _overlay ??= new MiniOverlay();
+                _overlay.ShowAt(S.OverlayCorner);
+            }
+            if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
+                _ = OverrideEffectAsync(S.GameEffect);
+        }
+
+        private void OnGameExited()
+        {
+            _overlay?.Hide();
+            if (!_hiddenByUser) { Show(); Reposition(); }
+            if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
+                RestoreEffect();
+        }
+
+        // =====================================================================
+        // Lighting (SignalRGB zones or the dock's own colors)
+        // =====================================================================
+
+        private void LayoutEdgeDots()
+        {
+            double w = Root.ActualWidth, h = Root.ActualHeight;
+            if (w <= 0 || h <= 0) return;
+            double inset = 1.5, iw = w - 2 * inset, ih = h - 2 * inset, per = 2 * (iw + ih);
+            for (int i = 0; i < _edgeDots.Length; i++)
+            {
+                double d = (i + 0.5) / _edgeDots.Length * per, x, y;
+                if (d < iw) { x = d; y = 0; }
+                else if (d < iw + ih) { x = iw; y = d - iw; }
+                else if (d < 2 * iw + ih) { x = iw - (d - iw - ih); y = ih; }
+                else { x = 0; y = ih - (d - 2 * iw - ih); }
+                Canvas.SetLeft(_edgeDots[i], inset + x - 2.5);
+                Canvas.SetTop(_edgeDots[i], inset + y - 2.5);
+            }
+        }
+
+        private void RenderLights()
+        {
+            bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
+            if (!streaming && !_lightsWereStreaming) return; // defaults already painted
+            _lightsWereStreaming = streaming;
+            Color[] frame = streaming ? _srgb.Snapshot() : null;
+
+            for (int i = 0; i < _edgeDots.Length; i++)
+            {
+                bool fromSrgb = streaming && S.ZoneEdge;
+                Color c = fromSrgb ? frame[i] : _primary;
+                SetDot(_edgeDots[i], c, fromSrgb ? 1.0 : 0.55);
+            }
+
+            foreach (var app in VM.Apps)
+            {
+                if (streaming && S.ZoneUnderglow && app.Slot < SignalRgbService.UnderglowLeds)
+                {
+                    Color c = frame[SignalRgbService.EdgeLeds + app.Slot];
+                    if (!(app.Underglow is SolidColorBrush sb) || sb.Color != c) app.Underglow = Frozen(c);
+                }
+                else if (app.Underglow != Brushes.Transparent) app.Underglow = Brushes.Transparent;
+            }
+
+            if (streaming && S.ZoneRings)
+            {
+                var gauges = new[] { VM.Cpu, VM.Gpu, VM.Ram };
+                for (int i = 0; i < 3; i++)
+                {
+                    if (gauges[i].IsAlert) continue; // alerts always stay red
+                    Color c = frame[SignalRgbService.EdgeLeds + SignalRgbService.UnderglowLeds + i];
+                    if (!(gauges[i].Brush is SolidColorBrush sb) || sb.Color != c) gauges[i].Brush = Frozen(c);
+                }
+            }
+        }
+
+        private static void SetDot(Ellipse dot, Color c, double opacity)
+        {
+            if (dot.Fill is SolidColorBrush b && b.Color == c && Math.Abs(dot.Opacity - opacity) < 0.01) return;
+            dot.Fill = Frozen(c);
+            dot.Opacity = opacity;
+            if (dot.Effect is DropShadowEffect fx) fx.Color = c;
+        }
+
+        // =====================================================================
+        // Popups & tray
+        // =====================================================================
+
+        private Popup NewPopup(FrameworkElement target) => new Popup
+        {
+            PlacementTarget = target,
+            Placement = PopupPlacement(),
+            AllowsTransparency = true,
+            StaysOpen = false,
+            PopupAnimation = PopupAnimation.Fade,
+            VerticalOffset = PopupPlacement() == PlacementMode.Top ? -6 : PopupPlacement() == PlacementMode.Bottom ? 6 : 0,
+            HorizontalOffset = PopupPlacement() == PlacementMode.Right ? 6 : PopupPlacement() == PlacementMode.Left ? -6 : 0
+        };
+
+        private static Border PopupChrome(UIElement content)
+        {
+            var border = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(245, 16, 34, 38)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(6),
+                Margin = new Thickness(10),
+                Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 18, Opacity = 0.5 },
+                Child = content
+            };
+            TextElement.SetForeground(border, new SolidColorBrush(Color.FromRgb(234, 255, 251)));
+            TextElement.SetFontFamily(border, new FontFamily("Segoe UI Variable Text, Segoe UI"));
+            return border;
+        }
+
+        private Button MenuButton(string glyph, string text, bool danger = false, double indent = 0)
+        {
+            var color = danger ? new SolidColorBrush(Color.FromRgb(255, 138, 128)) : new SolidColorBrush(Color.FromRgb(234, 255, 251));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(indent, 0, 0, 0) };
+            row.Children.Add(new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, Width = 22, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260 });
+            var b = new Button
+            {
+                Content = row,
+                Style = (Style)FindResource("GlassButton"),
+                Foreground = color,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8, 6, 8, 6)
+            };
+            return b;
+        }
+
+        public void Notify(string text, bool warning = false)
+        {
+            try { _tray?.ShowBalloonTip(4000, "Nexus Dock", text, warning ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.None); }
+            catch { }
+        }
+
+        private void SetupTray()
+        {
+            System.Drawing.Icon icon = null;
+            try
+            {
+                var res = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/NexusDock.ico"));
+                if (res != null) icon = new System.Drawing.Icon(res.Stream);
+            }
+            catch (Exception ex) { Log.Error("Tray icon", ex); }
+
+            _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "Nexus Dock", Visible = true };
+            var menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
+            menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(OpenSettings));
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
+            _tray.ContextMenuStrip = menu;
+            _tray.DoubleClick += (s, e) => Dispatcher.Invoke(ToggleDock);
+        }
+
+        public void Quit()
+        {
+            _quitting = true;
+            Cleanup();
+            Application.Current.Shutdown();
+        }
+
+        public void Cleanup()
+        {
+            try { _taskbar.Restore(); } catch { }
+            try { _srgb.Stop(); } catch { }
+            try { _sensors.Dispose(); } catch { }
+            try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
+            try { _overlay?.Close(); } catch { }
+            try { if (_hwnd != IntPtr.Zero) { Native.UnregisterHotKey(_hwnd, 1); Native.UnregisterHotKey(_hwnd, 2); } } catch { }
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            // Alt+F4 on the dock just hides it; quit from the tray icon.
+            if (_quitting) return;
+            e.Cancel = true;
+            Hide();
+            _hiddenByUser = true;
+        }
+
+        private bool _quitting;
+    }
+}

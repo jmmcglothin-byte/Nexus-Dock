@@ -1,0 +1,288 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using LibreHardwareMonitor.Hardware;
+using NexusDock.Interop;
+
+namespace NexusDock.Services
+{
+    public class SensorData
+    {
+        public double? CpuTemp { get; set; }
+        public double? CpuLoad { get; set; }
+        public double? CpuClockGhz { get; set; }
+        public double? GpuTemp { get; set; }
+        public double? GpuLoad { get; set; }
+        public double? RamLoad { get; set; }
+        public double? RamUsedGb { get; set; }
+        public double? RamTotalGb { get; set; }
+        public double? RamTemp { get; set; }
+        public string CpuName { get; set; }
+        public string GpuName { get; set; }
+    }
+
+    /// <summary>Runs in the elevated helper process (NexusDock.exe --sensors).</summary>
+    public static class SensorHost
+    {
+        public const string PipeName = "NexusDockSensors";
+
+        private class UpdateVisitor : IVisitor
+        {
+            public void VisitComputer(IComputer computer) => computer.Traverse(this);
+            public void VisitHardware(IHardware hardware)
+            {
+                hardware.Update();
+                foreach (IHardware sub in hardware.SubHardware) sub.Accept(this);
+            }
+            public void VisitSensor(ISensor sensor) { }
+            public void VisitParameter(IParameter parameter) { }
+        }
+
+        public static int Run()
+        {
+            Log.Info("Sensor helper starting");
+            var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
+            try { computer.Open(); }
+            catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
+
+            var visitor = new UpdateVisitor();
+            DateTime lastDockSeen = DateTime.Now;
+
+            while (true)
+            {
+                NamedPipeServerStream server = null;
+                try
+                {
+                    var security = new PipeSecurity();
+                    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                    var me = WindowsIdentity.GetCurrent().User;
+                    if (me != null)
+                        security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.FullControl, AccessControlType.Allow));
+
+                    server = NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous, 0, 0, security);
+
+                    // Wait for the dock, but give up (and exit) when no dock has been running for a while.
+                    var wait = server.WaitForConnectionAsync();
+                    while (!wait.Wait(2000))
+                    {
+                        if (DockIsRunning()) lastDockSeen = DateTime.Now;
+                        else
+                        {
+                            TaskbarService.RestoreFromLockFile();
+                            if ((DateTime.Now - lastDockSeen).TotalSeconds > 60)
+                            {
+                                Log.Info("Sensor helper exiting: no dock running");
+                                computer.Close();
+                                return 0;
+                            }
+                        }
+                    }
+
+                    using var writer = new StreamWriter(server, new UTF8Encoding(false)) { AutoFlush = true };
+                    while (server.IsConnected)
+                    {
+                        computer.Accept(visitor);
+                        writer.WriteLine(JsonSerializer.Serialize(Read(computer)));
+                        Thread.Sleep(1000);
+                    }
+                }
+                catch (IOException) { /* dock disconnected */ }
+                catch (Exception ex) { Log.Error("Sensor helper loop", ex); Thread.Sleep(2000); }
+                finally { try { server?.Dispose(); } catch { } }
+
+                if (!DockIsRunning()) TaskbarService.RestoreFromLockFile();
+            }
+        }
+
+        public const string DockMutexName = "Local\\NexusDock_Dock";
+
+        private static bool DockIsRunning()
+        {
+            try
+            {
+                if (Mutex.TryOpenExisting(DockMutexName, out Mutex m)) { m.Dispose(); return true; }
+                return false;
+            }
+            catch (UnauthorizedAccessException) { return true; }
+            catch { return false; }
+        }
+
+        private static SensorData Read(Computer computer)
+        {
+            var d = new SensorData();
+            IHardware cpu = null, gpu = null, mem = null;
+            foreach (var h in computer.Hardware)
+            {
+                switch (h.HardwareType)
+                {
+                    case HardwareType.Cpu: cpu ??= h; break;
+                    case HardwareType.GpuNvidia:
+                    case HardwareType.GpuAmd:
+                        if (gpu == null || gpu.HardwareType == HardwareType.GpuIntel) gpu = h; break;
+                    case HardwareType.GpuIntel: gpu ??= h; break;
+                    case HardwareType.Memory: mem ??= h; break;
+                }
+            }
+
+            if (cpu != null)
+            {
+                d.CpuName = cpu.Name;
+                var temps = AllSensors(cpu).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                var pick = temps.FirstOrDefault(s => s.Name.Equals("CPU Package", StringComparison.OrdinalIgnoreCase))
+                        ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
+                        ?? temps.FirstOrDefault(s => s.Name.Contains("Core Average", StringComparison.OrdinalIgnoreCase))
+                        ?? temps.OrderByDescending(s => s.Value).FirstOrDefault();
+                d.CpuTemp = pick?.Value;
+                d.CpuLoad = AllSensors(cpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "CPU Total")?.Value;
+                var clocks = AllSensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && s.Value > 0).ToList();
+                if (clocks.Count > 0) d.CpuClockGhz = clocks.Average(s => s.Value.Value) / 1000.0;
+            }
+
+            if (gpu != null)
+            {
+                d.GpuName = gpu.Name;
+                var temps = AllSensors(gpu).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                d.GpuTemp = (temps.FirstOrDefault(s => s.Name == "GPU Core") ?? temps.FirstOrDefault())?.Value;
+                d.GpuLoad = AllSensors(gpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core")?.Value;
+            }
+
+            if (mem != null)
+            {
+                var all = AllSensors(mem).ToList();
+                d.RamLoad = all.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "Memory")?.Value;
+                double? used = all.FirstOrDefault(s => s.SensorType == SensorType.Data && s.Name == "Memory Used")?.Value;
+                double? avail = all.FirstOrDefault(s => s.SensorType == SensorType.Data && s.Name == "Memory Available")?.Value;
+                d.RamUsedGb = used;
+                if (used.HasValue && avail.HasValue) d.RamTotalGb = used + avail;
+                // DIMM temperature sensors only exist on modules with a thermal sensor (most DDR5).
+                var dimm = all.Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                if (dimm.Count > 0) d.RamTemp = dimm.Max(s => s.Value.Value);
+            }
+            // Some LHM versions expose DIMMs as separate memory devices.
+            if (d.RamTemp == null)
+            {
+                var dimmTemps = computer.Hardware.Where(h => h.HardwareType == HardwareType.Memory)
+                    .SelectMany(h => AllSensors(h)).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                if (dimmTemps.Count > 0) d.RamTemp = dimmTemps.Max(s => s.Value.Value);
+            }
+            return d;
+        }
+
+        private static System.Collections.Generic.IEnumerable<ISensor> AllSensors(IHardware h)
+        {
+            foreach (var s in h.Sensors) yield return s;
+            foreach (var sub in h.SubHardware)
+                foreach (var s in AllSensors(sub)) yield return s;
+        }
+    }
+
+    /// <summary>Runs in the dock: starts the helper and reads its data, falling back to RAM-only stats.</summary>
+    public sealed class SensorClient : IDisposable
+    {
+        public event Action<SensorData> Updated;
+        public bool HelperConnected { get; private set; }
+        public string HelperStatus { get; private set; } = "Starting sensors…";
+        private volatile bool _stop;
+        private Thread _thread;
+
+        public void Start()
+        {
+            _thread = new Thread(Loop) { IsBackground = true, Name = "SensorClient" };
+            _thread.Start();
+        }
+
+        public static void LaunchHelper()
+        {
+            string exe = Environment.ProcessPath;
+            try
+            {
+                // Preferred: the scheduled task (no UAC prompt), created from Settings > Startup.
+                var task = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"NexusDockSensors\"")
+                { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+                task.WaitForExit(5000);
+                if (task.ExitCode == 0) { Log.Info("Sensor helper started via scheduled task"); return; }
+            }
+            catch (Exception ex) { Log.Error("schtasks run failed", ex); }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe, "--sensors") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                Log.Info("Sensor helper started with UAC prompt");
+            }
+            catch (Win32Exception) { Log.Info("User declined the sensor helper UAC prompt"); }
+            catch (Exception ex) { Log.Error("Could not start sensor helper", ex); }
+        }
+
+        private void Loop()
+        {
+            bool launched = false;
+            while (!_stop)
+            {
+                try
+                {
+                    using var pipe = new NamedPipeClientStream(".", SensorHost.PipeName, PipeDirection.In);
+                    try { pipe.Connect(1500); }
+                    catch (TimeoutException)
+                    {
+                        if (!launched) { launched = true; LaunchHelper(); }
+                        HelperConnected = false;
+                        HelperStatus = "Temperatures need the admin sensor helper (Settings > Startup)";
+                        Publish(Fallback());
+                        continue;
+                    }
+
+                    HelperConnected = true;
+                    HelperStatus = "Sensors connected";
+                    using var reader = new StreamReader(pipe, Encoding.UTF8);
+                    string line;
+                    while (!_stop && (line = reader.ReadLine()) != null)
+                    {
+                        var d = JsonSerializer.Deserialize<SensorData>(line);
+                        if (d != null)
+                        {
+                            if (d.RamLoad == null) MergeRam(d);
+                            Publish(d);
+                        }
+                    }
+                }
+                catch (Exception ex) { Log.Error("Sensor client", ex); Thread.Sleep(1000); }
+                HelperConnected = false;
+            }
+        }
+
+        private static SensorData Fallback()
+        {
+            var d = new SensorData();
+            MergeRam(d);
+            return d;
+        }
+
+        private static void MergeRam(SensorData d)
+        {
+            var m = new Native.MEMORYSTATUSEX();
+            if (Native.GlobalMemoryStatusEx(m))
+            {
+                d.RamLoad = m.dwMemoryLoad;
+                d.RamTotalGb = m.ullTotalPhys / 1073741824.0;
+                d.RamUsedGb = (m.ullTotalPhys - m.ullAvailPhys) / 1073741824.0;
+            }
+        }
+
+        private void Publish(SensorData d)
+        {
+            try { Updated?.Invoke(d); } catch (Exception ex) { Log.Error("Sensor update handler", ex); }
+        }
+
+        public void Dispose() => _stop = true;
+    }
+}

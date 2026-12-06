@@ -1,0 +1,48 @@
+name: Build NexusDock.exe
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish single-file exe
+        run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish
+
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item publish/NexusDock.exe dist/
+          Copy-Item src/NexusDock/Plugin/NexusDock.js dist/
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexusDock
+          path: dist/*
+
+      - name: Publish a release with the exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Nexus Dock build ${{ github.run_number }}
+          make_latest: true
+          files: |
+            dist/NexusDock.exe
+            dist/NexusDock.js
+          body: |
+            Download **NexusDock.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed:
+            click **More info → Run anyway**.

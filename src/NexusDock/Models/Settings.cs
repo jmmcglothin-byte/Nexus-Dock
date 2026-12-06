@@ -1,0 +1,84 @@
+using System.Collections.Generic;
+
+namespace NexusDock.Models
+{
+    public class AppEntry
+    {
+        public string Path { get; set; } = "";
+        public string Args { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
+
+    public class AppList
+    {
+        public string Id { get; set; } = System.Guid.NewGuid().ToString("N");
+        public string Name { get; set; } = "New list";
+        public string Glyph { get; set; } = "";
+        public List<AppEntry> Apps { get; set; } = new List<AppEntry>();
+        // Optional time-of-day profile: the dock switches to this list when the hour enters the window.
+        public int? ActiveFrom { get; set; }
+        public int? ActiveTo { get; set; }
+    }
+
+    public class Settings
+    {
+        public const string TopListId = "top";
+
+        // Appearance
+        public string PrimaryColor { get; set; } = "#2EE6C9";
+        public string AccentColor { get; set; } = "#FFD60A";
+        public bool UseWallpaperColors { get; set; } = false;
+        public double Tint { get; set; } = 0.30;          // 0.05 .. 0.85, darkness of the glass
+        public double IconSize { get; set; } = 44;        // 32 .. 64
+        public bool Vertical { get; set; } = false;
+        public string HorizontalEdge { get; set; } = "Bottom"; // Bottom | Top
+        public string VerticalEdge { get; set; } = "Left";     // Left | Right
+        public bool EdgeGlow { get; set; } = true;
+        public bool ShowMedia { get; set; } = true;
+        public bool ShowAudio { get; set; } = true;
+
+        // Taskbar
+        public bool AutoHideTaskbar { get; set; } = false;
+        public bool KeepTaskbarHidden { get; set; } = false;
+
+        // Alerts
+        public bool AlertsEnabled { get; set; } = true;
+        public double CpuLimit { get; set; } = 85;
+        public double GpuLimit { get; set; } = 85;
+        public double RamLimit { get; set; } = 90; // percent used
+
+        // Game mode
+        public bool GameModeEnabled { get; set; } = true;
+        public bool GameOverlay { get; set; } = true;
+        public string OverlayCorner { get; set; } = "TopRight";
+
+        // SignalRGB
+        public bool SignalRgbEnabled { get; set; } = false;
+        public bool ZoneEdge { get; set; } = true;
+        public bool ZoneUnderglow { get; set; } = true;
+        public bool ZoneRings { get; set; } = false;
+        public string GameEffect { get; set; } = "";
+        public string AlertEffect { get; set; } = "";
+        public string NormalEffect { get; set; } = "";
+
+        // Apps
+        public List<AppList> Lists { get; set; } = new List<AppList>();
+        public string ActiveList { get; set; } = TopListId;
+        public Dictionary<string, int> LaunchCounts { get; set; } = new Dictionary<string, int>();
+        public List<string> HiddenFromTop { get; set; } = new List<string>();
+        public bool Seeded { get; set; } = false;
+        public int TopCount { get; set; } = 10;
+
+        // Startup
+        public bool StartWithWindows { get; set; } = false;
+
+        public static Settings CreateDefault()
+        {
+            var s = new Settings();
+            s.Lists.Add(new AppList { Name = "Gaming", Glyph = "" });
+            s.Lists.Add(new AppList { Name = "Dev", Glyph = "" });
+            s.Lists.Add(new AppList { Name = "Create", Glyph = "" });
+            return s;
+        }
+    }
+}

@@ -1,0 +1,493 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using NexusDock.Interop;
+using NexusDock.Models;
+using NexusDock.Services;
+using WinForms = System.Windows.Forms;
+
+namespace NexusDock.Views
+{
+    /// <summary>Dock settings. Every change applies immediately and is saved.</summary>
+    public class SettingsWindow : Window
+    {
+        private readonly DockWindow _dock;
+        private Settings S => _dock.S;
+        private readonly StackPanel _root = new StackPanel { Margin = new Thickness(22, 14, 22, 22) };
+        private readonly DispatcherTimer _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        private TextBlock _srgbStatus, _sensorStatus;
+
+        private static readonly string[] GlyphChoices =
+            { "", "", "", "", "", "", "", "", "", "" };
+
+        public SettingsWindow(DockWindow dock)
+        {
+            _dock = dock;
+            Title = "Nexus Dock settings";
+            Width = 480;
+            Height = 760;
+            MinWidth = 420;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Foreground = Ui.Text;
+            FontFamily = Ui.Font;
+            FontSize = 13;
+            Background = new SolidColorBrush(Color.FromArgb(215, 10, 24, 28));
+            Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/NexusDock.ico"));
+            Content = new ScrollViewer { Content = _root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            SourceInitialized += OnSourceInitialized;
+            Closed += (s, e) => _statusTimer.Stop();
+            _statusTimer.Tick += (s, e) => RefreshStatus();
+            Build();
+            _statusTimer.Start();
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (Environment.OSVersion.Version.Build >= 22621)
+            {
+                HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
+                var m = new Native.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                Native.DwmExtendFrameIntoClientArea(hwnd, ref m);
+                Ui.Glass(this, true);
+            }
+            else
+            {
+                Background = Ui.Panel;
+                Ui.Glass(this, false);
+            }
+        }
+
+        private void Changed(bool lists = false)
+        {
+            _dock.SaveSettings();
+            _dock.ApplySettings();
+            if (lists) { _dock.RebuildTabs(); _dock.RebuildApps(); }
+        }
+
+        private void Rebuild()
+        {
+            double offset = (Content as ScrollViewer)?.VerticalOffset ?? 0;
+            _root.Children.Clear();
+            Build();
+            Dispatcher.BeginInvoke(new Action(() => (Content as ScrollViewer)?.ScrollToVerticalOffset(offset)), DispatcherPriority.Loaded);
+        }
+
+        // =====================================================================
+
+        private void Build()
+        {
+            // ---------- Appearance ----------
+            Section("Appearance");
+            ColorRow("Primary color", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
+            ColorRow("Accent color", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
+            Toggle("Match colors to my wallpaper", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); });
+            SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); });
+            SliderRow("Icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
+            Pills("Layout", new[] { "Horizontal", "Vertical" }, S.Vertical ? "Vertical" : "Horizontal",
+                v => { S.Vertical = v == "Vertical"; Changed(); });
+            Pills("Horizontal dock sits at", new[] { "Bottom", "Top" }, S.HorizontalEdge, v => { S.HorizontalEdge = v; Changed(); });
+            Pills("Vertical dock sits at", new[] { "Left", "Right" }, S.VerticalEdge, v => { S.VerticalEdge = v; Changed(); });
+            Toggle("Edge glow", S.EdgeGlow, v => { S.EdgeGlow = v; Changed(); });
+            Toggle("Media controls when something is playing", S.ShowMedia, v => { S.ShowMedia = v; Changed(); });
+            Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
+
+            // ---------- Taskbar ----------
+            Section("Windows taskbar");
+            UIElement keep = null;
+            Toggle("Auto-hide taskbar", S.AutoHideTaskbar, v =>
+            {
+                S.AutoHideTaskbar = v;
+                if (!v) S.KeepTaskbarHidden = false;
+                Changed();
+                Rebuild();
+            });
+            keep = Toggle("Keep it hidden", S.KeepTaskbarHidden, v => { S.KeepTaskbarHidden = v; Changed(); },
+                "Stops it sliding up by accident. Ctrl+Alt+T to peek; the Windows key still opens Start.");
+            keep.IsEnabled = S.AutoHideTaskbar;
+            keep.Opacity = S.AutoHideTaskbar ? 1 : 0.4;
+            Hint("Your original taskbar setting comes back when you quit the dock, even after a crash.");
+
+            // ---------- Temperatures & alerts ----------
+            Section("Temperatures and alerts");
+            _sensorStatus = Hint(_dock.SensorStatus);
+            var taskButton = Ui.Button(StartupService.SensorTaskExists() ? "Admin prompt skipped at startup ✓" : "Skip the admin prompt at startup");
+            taskButton.HorizontalAlignment = HorizontalAlignment.Left;
+            taskButton.Click += (s, e) =>
+            {
+                if (StartupService.RequestSensorTask())
+                {
+                    taskButton.Content = "Admin prompt skipped at startup ✓";
+                    SensorClient.LaunchHelper();
+                }
+                else taskButton.Content = "Couldn't set that up. Try again?";
+            };
+            _root.Children.Add(taskButton);
+            Hint("CPU and GPU temperatures need admin rights, so a small helper runs elevated. Approve it once here and Windows won't ask again.");
+            Toggle("Thermal alerts", S.AlertsEnabled, v => { S.AlertsEnabled = v; Changed(); });
+            SliderRow("CPU alert at", 60, 100, S.CpuLimit, v => $"{v:0}°C", v => { S.CpuLimit = Math.Round(v); Changed(); });
+            SliderRow("GPU alert at", 60, 100, S.GpuLimit, v => $"{v:0}°C", v => { S.GpuLimit = Math.Round(v); Changed(); });
+            SliderRow("RAM alert at", 60, 100, S.RamLimit, v => $"{v:0}% used", v => { S.RamLimit = Math.Round(v); Changed(); });
+
+            // ---------- Game mode ----------
+            Section("Game mode");
+            Toggle("Hide the dock during full-screen games", S.GameModeEnabled, v => { S.GameModeEnabled = v; Changed(); });
+            Toggle("Show a small temperature overlay", S.GameOverlay, v => { S.GameOverlay = v; Changed(); },
+                "Works with borderless/windowed full screen. Exclusive full-screen games draw over it.");
+            Pills("Overlay corner", new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" }, S.OverlayCorner,
+                v => { S.OverlayCorner = v; Changed(); }, v => v.Replace("Top", "Top ").Replace("Bottom", "Bottom ").ToLower().Trim());
+
+            // ---------- SignalRGB ----------
+            Section("SignalRGB");
+            Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); });
+            _srgbStatus = Hint("");
+            RefreshStatus();
+            if (S.SignalRgbEnabled)
+            {
+                var install = Ui.Button(SignalRgbService.PluginInstalled ? "Reinstall the Nexus Dock plugin" : "Install the Nexus Dock plugin");
+                install.HorizontalAlignment = HorizontalAlignment.Left;
+                install.Click += (s, e) =>
+                {
+                    if (SignalRgbService.InstallPlugin(out string err))
+                    {
+                        install.Content = "Plugin installed ✓";
+                        MessageBox.Show(this, "Plugin installed.\n\nRestart SignalRGB, then the dock appears under Devices as \"Nexus Dock\". " +
+                            "Place it on your layout like any other device.", "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else install.Content = "Install failed: " + err;
+                };
+                _root.Children.Add(install);
+                Hint("Zones (turn one off to keep your dock colors there):");
+                Toggle("Edge strip", S.ZoneEdge, v => { S.ZoneEdge = v; Changed(); });
+                Toggle("App underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); });
+                Toggle("Gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
+                Hint("Effects (exact names from your SignalRGB library; leave blank to skip):");
+                TextRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
+                TextRow("Effect during a heat alert", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
+                TextRow("Go back to this effect", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
+                Hint("With SignalRGB Pro the dock remembers your current effect automatically; otherwise it switches back to the effect above.");
+            }
+
+            // ---------- Lists ----------
+            Section("App lists and profiles");
+            SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
+            if (S.HiddenFromTop.Count > 0)
+            {
+                var unhide = Ui.Button($"Show {S.HiddenFromTop.Count} removed app(s) in Top used again");
+                unhide.HorizontalAlignment = HorizontalAlignment.Left;
+                unhide.Click += (s, e) => { S.HiddenFromTop.Clear(); Changed(true); Rebuild(); };
+                _root.Children.Add(unhide);
+            }
+            foreach (var list in S.Lists.ToList()) ListEditor(list);
+            var add = Ui.Button("+ New list");
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            add.Click += (s, e) => { S.Lists.Add(new AppList { Name = "List " + (S.Lists.Count + 1) }); Changed(true); Rebuild(); };
+            _root.Children.Add(add);
+            Hint("Tip: drag .exe files or shortcuts onto the dock to pin them. Middle-click a list's tab to open all of its apps.");
+
+            // ---------- Startup & backup ----------
+            Section("Startup and backup");
+            Toggle("Start Nexus Dock with Windows", S.StartWithWindows, v => { S.StartWithWindows = v; Changed(); });
+            var buttons = new WrapPanel();
+            var export = Ui.Button("Export settings…");
+            export.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.SaveFileDialog { FileName = "NexusDock-backup.json", Filter = "Nexus Dock backup|*.json" };
+                if (dlg.ShowDialog(this) == true) { SettingsStore.Export(S, dlg.FileName); export.Content = "Exported ✓"; }
+            };
+            var import = Ui.Button("Import settings…");
+            import.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Nexus Dock backup|*.json" };
+                if (dlg.ShowDialog(this) != true) return;
+                try { _dock.ReplaceSettings(SettingsStore.Import(dlg.FileName)); Rebuild(); }
+                catch (Exception ex) { MessageBox.Show(this, "That backup couldn't be loaded: " + ex.Message, "Nexus Dock"); }
+            };
+            var logs = Ui.Button("Open log folder");
+            logs.Click += (s, e) => Process.Start(new ProcessStartInfo("explorer.exe", Log.Folder) { UseShellExecute = true });
+            buttons.Children.Add(export);
+            buttons.Children.Add(import);
+            buttons.Children.Add(logs);
+            _root.Children.Add(buttons);
+            Hint("Hotkeys: Ctrl+Alt+D shows or hides the dock. Ctrl+Alt+T peeks at the taskbar. Shift+click an app to open a new window.");
+        }
+
+        private void RefreshStatus()
+        {
+            if (_sensorStatus != null) _sensorStatus.Text = "Sensors: " + _dock.SensorStatus;
+            if (_srgbStatus == null) return;
+            if (!S.SignalRgbEnabled) { _srgbStatus.Text = "● Off: the dock uses its own colors"; _srgbStatus.Foreground = Ui.Dim; }
+            else if (_dock.SignalRgbStreaming) { _srgbStatus.Text = "● Connected: SignalRGB is driving the dock"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)); }
+            else if (!SignalRgbService.PluginInstalled) { _srgbStatus.Text = "● Plugin not installed yet"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
+            else { _srgbStatus.Text = "● Waiting for SignalRGB (is it running, with Nexus Dock enabled under Devices?)"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
+        }
+
+        // =====================================================================
+        // Row builders
+        // =====================================================================
+
+        private void Section(string title)
+        {
+            _root.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, _root.Children.Count == 0 ? 0 : 22, 0, 6)
+            });
+            _root.Children.Add(new Rectangle { Height = 1, Fill = Ui.Line, Margin = new Thickness(0, 0, 0, 6) });
+        }
+
+        private TextBlock Hint(string text)
+        {
+            var t = new TextBlock { Text = text, Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) };
+            _root.Children.Add(t);
+            return t;
+        }
+
+        private Grid LabeledRow(string label, UIElement control, string hint = null)
+        {
+            var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
+            if (hint != null) left.Children.Add(new TextBlock { Text = hint, Foreground = Ui.Dim, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 10, 0) });
+            g.Children.Add(left);
+            Grid.SetColumn(control, 1);
+            g.Children.Add(control);
+            _root.Children.Add(g);
+            return g;
+        }
+
+        private UIElement Toggle(string label, bool value, Action<bool> onChange, string hint = null)
+        {
+            bool state = value;
+            var knob = new Ellipse { Width = 16, Height = 16, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) };
+            var track = new Border { Width = 40, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Child = knob, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+            void Paint()
+            {
+                var teal = new SolidColorBrush(Color.FromRgb(46, 230, 201));
+                track.Background = state ? teal : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+                track.BorderBrush = state ? teal : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
+                knob.Margin = new Thickness(state ? 20 : 2, 0, 0, 0);
+                knob.Fill = state ? new SolidColorBrush(Color.FromRgb(10, 26, 31)) : Brushes.White;
+            }
+            Paint();
+            var row = LabeledRow(label, track, hint);
+            row.Background = Brushes.Transparent;
+            row.Cursor = Cursors.Hand;
+            row.MouseLeftButtonUp += (s, e) =>
+            {
+                if (!row.IsEnabled) return;
+                state = !state;
+                Paint();
+                onChange(state);
+            };
+            return row;
+        }
+
+        private void SliderRow(string label, double min, double max, double value, Func<double, string> fmt, Action<double> onChange)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            var readout = new TextBlock { Text = fmt(value), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim };
+            var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 170, VerticalAlignment = VerticalAlignment.Center, IsSnapToTickEnabled = true, TickFrequency = 1 };
+            var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            debounce.Tick += (s, e) => { debounce.Stop(); onChange(slider.Value); };
+            slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); debounce.Start(); };
+            panel.Children.Add(slider);
+            panel.Children.Add(readout);
+            LabeledRow(label, panel);
+        }
+
+        private void Pills(string label, string[] options, string current, Action<string> onChange, Func<string, string> display = null)
+        {
+            var panel = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 260 };
+            var buttons = new System.Collections.Generic.List<Button>();
+            foreach (var opt in options)
+            {
+                var o = opt;
+                var b = Ui.Button(display?.Invoke(o) ?? o);
+                b.Padding = new Thickness(10, 3, 10, 3);
+                b.Margin = new Thickness(2);
+                b.Tag = o;
+                b.Click += (s, e) =>
+                {
+                    foreach (var x in buttons) Highlight(x, (string)x.Tag == o);
+                    onChange(o);
+                };
+                Highlight(b, o == current);
+                buttons.Add(b);
+                panel.Children.Add(b);
+            }
+            LabeledRow(label, panel);
+        }
+
+        private static void Highlight(Button b, bool on)
+        {
+            var yellow = new SolidColorBrush(Color.FromRgb(255, 214, 10));
+            b.BorderBrush = on ? yellow : Ui.Line;
+            b.Foreground = on ? yellow : Ui.Text;
+        }
+
+        private void ColorRow(string label, Func<string> get, Action<string> set)
+        {
+            var swatch = new Border
+            {
+                Width = 56, Height = 24, CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand,
+                BorderBrush = Ui.Line, BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(DockWindow.ParseColor(get(), Colors.Teal)),
+                ToolTip = "Pick a color"
+            };
+            swatch.MouseLeftButtonUp += (s, e) =>
+            {
+                var c = DockWindow.ParseColor(get(), Colors.Teal);
+                using var dlg = new WinForms.ColorDialog { FullOpen = true, Color = System.Drawing.Color.FromArgb(c.R, c.G, c.B) };
+                if (dlg.ShowDialog() != WinForms.DialogResult.OK) return;
+                string hex = $"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}";
+                swatch.Background = new SolidColorBrush(Color.FromRgb(dlg.Color.R, dlg.Color.G, dlg.Color.B));
+                set(hex);
+            };
+            LabeledRow(label, swatch);
+        }
+
+        private static TextBox DarkTextBox(string text, double width) => new TextBox
+        {
+            Text = text ?? "",
+            Width = width,
+            Padding = new Thickness(6, 3, 6, 3),
+            Background = new SolidColorBrush(Color.FromArgb(50, 0, 0, 0)),
+            Foreground = Ui.Text,
+            CaretBrush = Ui.Text,
+            BorderBrush = Ui.Line,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        private void TextRow(string label, string value, Action<string> onChange)
+        {
+            var box = DarkTextBox(value, 190);
+            box.LostFocus += (s, e) => onChange(box.Text.Trim());
+            LabeledRow(label, box);
+        }
+
+        private void ListEditor(AppList list)
+        {
+            var card = new Border
+            {
+                BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 4),
+                Background = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255))
+            };
+            var stack = new StackPanel();
+            card.Child = stack;
+
+            // Name + delete
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var name = DarkTextBox(list.Name, 220);
+            name.HorizontalAlignment = HorizontalAlignment.Left;
+            name.LostFocus += (s, e) => { if (name.Text.Trim().Length > 0 && name.Text.Trim() != list.Name) { list.Name = name.Text.Trim(); Changed(true); } };
+            var del = Ui.Button("Delete list", Ui.Danger, Ui.Danger);
+            del.Padding = new Thickness(10, 3, 10, 3);
+            del.Click += (s, e) =>
+            {
+                if (MessageBox.Show(this, $"Delete the list \"{list.Name}\"? Your apps stay installed.", "Nexus Dock",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                S.Lists.Remove(list);
+                if (S.ActiveList == list.Id) S.ActiveList = Settings.TopListId;
+                Changed(true);
+                Rebuild();
+            };
+            Grid.SetColumn(del, 1);
+            head.Children.Add(name);
+            head.Children.Add(del);
+            stack.Children.Add(head);
+
+            // Icon choice
+            var glyphs = new WrapPanel { Margin = new Thickness(0, 6, 0, 2) };
+            var glyphButtons = new System.Collections.Generic.List<Button>();
+            foreach (var gl in GlyphChoices)
+            {
+                var g = gl;
+                var b = Ui.Button(g);
+                b.FontFamily = Ui.Glyphs;
+                b.Padding = new Thickness(6, 4, 6, 4);
+                b.Margin = new Thickness(0, 0, 4, 4);
+                b.Tag = g;
+                Highlight(b, list.Glyph == g);
+                b.Click += (s, e) => { list.Glyph = g; foreach (var x in glyphButtons) Highlight(x, (string)x.Tag == g); Changed(true); };
+                glyphButtons.Add(b);
+                glyphs.Children.Add(b);
+            }
+            stack.Children.Add(glyphs);
+
+            // Profile hours
+            var prof = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+            prof.Children.Add(new TextBlock { Text = "Switch to this list from", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
+            var from = DarkTextBox(list.ActiveFrom?.ToString() ?? "", 40);
+            from.Margin = new Thickness(6, 0, 6, 0);
+            prof.Children.Add(from);
+            prof.Children.Add(new TextBlock { Text = "to", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
+            var to = DarkTextBox(list.ActiveTo?.ToString() ?? "", 40);
+            to.Margin = new Thickness(6, 0, 6, 0);
+            prof.Children.Add(to);
+            prof.Children.Add(new TextBlock { Text = "(hours 0–23, blank = off)", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, FontSize = 11.5 });
+            void SaveHours()
+            {
+                list.ActiveFrom = int.TryParse(from.Text.Trim(), out int f) && f >= 0 && f <= 23 ? f : (int?)null;
+                list.ActiveTo = int.TryParse(to.Text.Trim(), out int t) && t >= 0 && t <= 23 ? t : (int?)null;
+                from.Text = list.ActiveFrom?.ToString() ?? "";
+                to.Text = list.ActiveTo?.ToString() ?? "";
+                _dock.SaveSettings();
+            }
+            from.LostFocus += (s, e) => SaveHours();
+            to.LostFocus += (s, e) => SaveHours();
+            stack.Children.Add(prof);
+
+            // Apps
+            foreach (var app in list.Apps.ToList())
+            {
+                var a = app;
+                var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var img = new Image { Width = 20, Height = 20, Source = AppCatalog.GetIcon(a.Path), Margin = new Thickness(0, 0, 8, 0) };
+                var label = new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = a.Path };
+                var rm = Ui.Button("");
+                rm.FontFamily = Ui.Glyphs;
+                rm.Padding = new Thickness(6, 2, 6, 2);
+                rm.ToolTip = "Remove from this list";
+                rm.Click += (s, e) => { list.Apps.Remove(a); Changed(true); Rebuild(); };
+                Grid.SetColumn(label, 1);
+                Grid.SetColumn(rm, 2);
+                row.Children.Add(img); row.Children.Add(label); row.Children.Add(rm);
+                stack.Children.Add(row);
+            }
+            var addApp = Ui.Button("+ Add app…");
+            addApp.HorizontalAlignment = HorizontalAlignment.Left;
+            addApp.Padding = new Thickness(10, 3, 10, 3);
+            addApp.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Apps and shortcuts|*.exe;*.lnk;*.url;*.bat;*.cmd", Multiselect = true, DereferenceLinks = false };
+                if (dlg.ShowDialog(this) != true) return;
+                foreach (var f in dlg.FileNames)
+                    if (!list.Apps.Any(x => x.Path.Equals(f, StringComparison.OrdinalIgnoreCase)))
+                        list.Apps.Add(new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) });
+                Changed(true);
+                Rebuild();
+            };
+            stack.Children.Add(addApp);
+            _root.Children.Add(card);
+        }
+    }
+}

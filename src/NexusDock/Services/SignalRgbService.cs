@@ -1,0 +1,148 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Media;
+
+namespace NexusDock.Services
+{
+    /// <summary>
+    /// Two-way SignalRGB integration:
+    ///  1) The bundled plugin (Plugin/NexusDock.js) makes SignalRGB treat the dock as a lighting device and
+    ///     streams LED colors to us over UDP on localhost.
+    ///  2) Application URLs (signalrgb://effect/apply/...) switch effects for game mode and alerts.
+    /// </summary>
+    public sealed class SignalRgbService : IDisposable
+    {
+        public const int Port = 47555;
+        public const int EdgeLeds = 26, UnderglowLeds = 12, RingLeds = 3;
+        public const int TotalLeds = EdgeLeds + UnderglowLeds + RingLeds;
+
+        private UdpClient _udp;
+        private CancellationTokenSource _cts;
+        private readonly Color[] _frame = new Color[TotalLeds];
+        private DateTime _lastFrame = DateTime.MinValue;
+        private readonly object _gate = new object();
+
+        public event Action FrameReceived;
+
+        public bool IsStreaming => (DateTime.Now - _lastFrame).TotalSeconds < 2;
+
+        public static string PluginFolder =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WhirlwindFX", "Plugins");
+        public static string PluginPath => Path.Combine(PluginFolder, "NexusDock.js");
+        public static bool PluginInstalled => File.Exists(PluginPath);
+
+        public void Start()
+        {
+            if (_udp != null) return;
+            try
+            {
+                _udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, Port));
+                _cts = new CancellationTokenSource();
+                _ = ReceiveLoop(_cts.Token);
+                Log.Info("SignalRGB listener on 127.0.0.1:" + Port);
+            }
+            catch (Exception ex) { Log.Error("SignalRGB listener could not start", ex); _udp = null; }
+        }
+
+        public void Stop()
+        {
+            try { _cts?.Cancel(); _udp?.Dispose(); } catch { }
+            _udp = null;
+            _lastFrame = DateTime.MinValue;
+        }
+
+        private async Task ReceiveLoop(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && _udp != null)
+            {
+                try
+                {
+                    var res = await _udp.ReceiveAsync(ct);
+                    var b = res.Buffer;
+                    // Packet: 'N' 'X' 'D' version count r g b r g b ...   (count 0 = SignalRGB shutting down)
+                    if (b.Length < 5 || b[0] != (byte)'N' || b[1] != (byte)'X' || b[2] != (byte)'D') continue;
+                    int count = b[4];
+                    if (count == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
+                    lock (_gate)
+                    {
+                        for (int i = 0; i < Math.Min(count, TotalLeds); i++)
+                        {
+                            int o = 5 + i * 3;
+                            if (o + 2 >= b.Length) break;
+                            _frame[i] = Color.FromRgb(b[o], b[o + 1], b[o + 2]);
+                        }
+                    }
+                    _lastFrame = DateTime.Now;
+                    FrameReceived?.Invoke();
+                }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+                catch (Exception ex) { Log.Error("SignalRGB receive", ex); await Task.Delay(500); }
+            }
+        }
+
+        public Color[] Snapshot()
+        {
+            lock (_gate) return (Color[])_frame.Clone();
+        }
+
+        // ---------- plugin install ----------
+
+        public static bool InstallPlugin(out string error)
+        {
+            error = null;
+            try
+            {
+                Directory.CreateDirectory(PluginFolder);
+                using var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("NexusDock.Plugin.js");
+                if (res == null) { error = "Plugin file is missing from this build."; return false; }
+                using var file = File.Create(PluginPath);
+                res.CopyTo(file);
+                return true;
+            }
+            catch (Exception ex) { error = ex.Message; Log.Error("Plugin install", ex); return false; }
+        }
+
+        // ---------- effects ----------
+
+        private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(800) };
+
+        public static void ApplyEffect(string effectName)
+        {
+            if (string.IsNullOrWhiteSpace(effectName)) return;
+            try
+            {
+                string url = "signalrgb://effect/apply/" + Uri.EscapeDataString(effectName.Trim()) + "?-silentlaunch-";
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                Log.Info("SignalRGB effect applied: " + effectName);
+            }
+            catch (Exception ex) { Log.Error("SignalRGB effect apply", ex); }
+        }
+
+        /// <summary>Current effect name via the local API (SignalRGB Pro). Null if unavailable.</summary>
+        public static async Task<string> GetCurrentEffectAsync()
+        {
+            try
+            {
+                string json = await Http.GetStringAsync("http://127.0.0.1:16038/api/v1/lighting");
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("data", out var data) &&
+                    data.TryGetProperty("attributes", out var attrs) &&
+                    attrs.TryGetProperty("name", out var name))
+                    return name.GetString();
+            }
+            catch { }
+            return null;
+        }
+
+        public void Dispose() => Stop();
+    }
+}
