@@ -37,6 +37,29 @@ namespace NexusDock.Views
             return b;
         }
 
+        /// <summary>An on/off switch in the dock's style.</summary>
+        public static FrameworkElement Switch(bool value, Action<bool> onChange)
+        {
+            bool state = value;
+            var knob = new System.Windows.Shapes.Ellipse { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Left };
+            var track = new Border
+            {
+                Width = 40, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
+                Child = knob, Cursor = System.Windows.Input.Cursors.Hand, VerticalAlignment = VerticalAlignment.Center
+            };
+            void Paint()
+            {
+                var teal = new SolidColorBrush(Color.FromRgb(46, 230, 201));
+                track.Background = state ? teal : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+                track.BorderBrush = state ? teal : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
+                knob.Margin = new Thickness(state ? 20 : 2, 0, 0, 0);
+                knob.Fill = state ? new SolidColorBrush(Color.FromRgb(10, 26, 31)) : Brushes.White;
+            }
+            Paint();
+            track.MouseLeftButtonUp += (s, e) => { state = !state; Paint(); onChange(state); };
+            return track;
+        }
+
         /// <summary>Dark title bar + acrylic for any window (Windows 11 22H2+, harmless elsewhere).</summary>
         public static void Glass(Window w, bool acrylic = true)
         {

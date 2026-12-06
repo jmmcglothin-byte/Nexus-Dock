@@ -170,6 +170,18 @@
 
             <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
 
+            <!-- Connections -->
+            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding ConnectionsVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="WifiButton" Style="{StaticResource ToolButton}" Content="{Binding WifiGlyph}" Foreground="{Binding WifiBrush}"
+                        ToolTip="{Binding WifiTip}" Visibility="{Binding WifiVisibility}" Click="Wifi_Click" />
+                <Button x:Name="LanButton" Style="{StaticResource ToolButton}" Content="&#xE839;" Foreground="{Binding LanBrush}"
+                        ToolTip="{Binding LanTip}" Visibility="{Binding LanVisibility}" Click="Lan_Click" />
+                <Button x:Name="BtButton" Style="{StaticResource ToolButton}" Content="&#xE702;" Foreground="{Binding BtBrush}"
+                        ToolTip="{Binding BtTip}" Visibility="{Binding BtVisibility}" Click="Bt_Click" />
+                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+            </StackPanel>
+
             <!-- Tools -->
             <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"

@@ -39,6 +39,9 @@ namespace NexusDock.Views
         private readonly DispatcherTimer _runningTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private readonly DispatcherTimer _profileTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         private readonly DispatcherTimer _lightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        private readonly DispatcherTimer _netTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        private ConnectivityState _net = new ConnectivityState();
+        private bool _netRefreshing;
         private readonly HashSet<string> _profilesActive = new HashSet<string>();
 
         private IntPtr _hwnd;
@@ -100,6 +103,11 @@ namespace NexusDock.Views
             _ = _media.StartAsync();
             _runningTimer.Start();
             _profileTimer.Start();
+            _netTimer.Tick += async (s, e) => await RefreshConnectionsAsync();
+            _netTimer.Start();
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, e) =>
+                Dispatcher.BeginInvoke(new Action(async () => await RefreshConnectionsAsync()));
+            _ = RefreshConnectionsAsync();
             CheckProfiles();
 
             if (!S.Seeded) _ = SeedUsageAsync();
@@ -203,6 +211,7 @@ namespace NexusDock.Views
             VM.IconSize = S.IconSize;
             VM.ShowMedia = S.ShowMedia;
             VM.ShowAudio = S.ShowAudio;
+            VM.ShowConnections = S.ShowConnections;
             foreach (var d in _edgeDots) d.Visibility = S.EdgeGlow ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
             ApplyTint();
@@ -470,6 +479,11 @@ namespace NexusDock.Views
                     SaveSettings();
                     RebuildApps();
                     Notify($"{info.DisplayName} uninstalled");
+                    if (S.ScanLeftovers && !info.IsStoreApp)
+                    {
+                        var leftovers = await Task.Run(() => LeftoverFinder.Find(info, app.ExePath));
+                        if (leftovers.Count > 0) new LeftoversWindow(info.DisplayName, leftovers) { Owner = this }.ShowDialog();
+                    }
                 }
             }
             catch (Exception ex)
@@ -833,6 +847,91 @@ namespace NexusDock.Views
 
         public string SensorStatus => _sensors.HelperConnected ? "Connected" : _helperStatus;
         public bool SignalRgbStreaming => _srgb.IsStreaming;
+
+        // =====================================================================
+        // Wi-Fi, Ethernet, Bluetooth
+        // =====================================================================
+
+        private async Task RefreshConnectionsAsync()
+        {
+            if (!S.ShowConnections || _netRefreshing) return;
+            _netRefreshing = true;
+            try
+            {
+                var n = await Task.Run(() => ConnectivityService.ReadAsync());
+                _net = n;
+                var dim = Frozen(Color.FromArgb(110, 234, 255, 251));
+
+                VM.WifiVisibility = n.WifiAdapter ? Visibility.Visible : Visibility.Collapsed;
+                VM.WifiBrush = n.WifiConnected ? VM.PrimaryBrush : dim;
+                VM.WifiGlyph = !n.WifiConnected ? "\uE701" : n.WifiBars >= 4 ? "\uE701" : n.WifiBars >= 3 ? "\uE874" : n.WifiBars >= 2 ? "\uE873" : "\uE872";
+                VM.WifiTip = n.WifiConnected
+                    ? $"Wi-Fi: {n.WifiSsid ?? "connected"}\nSignal: {n.WifiBars * 20}%" + (n.WifiIp != null ? $"\nIP: {n.WifiIp}" : "") + (n.Internet ? "" : "\nNo internet access")
+                    : "Wi-Fi: not connected";
+
+                VM.LanVisibility = n.LanAdapter ? Visibility.Visible : Visibility.Collapsed;
+                VM.LanBrush = n.LanConnected ? VM.PrimaryBrush : dim;
+                VM.LanTip = n.LanConnected
+                    ? $"Ethernet: connected ({ConnectivityService.FormatSpeed(n.LanSpeedBps)})" + (n.LanIp != null ? $"\nIP: {n.LanIp}" : "") + (n.Internet ? "" : "\nNo internet access")
+                    : "Ethernet: cable unplugged";
+
+                VM.BtVisibility = n.BluetoothAdapter ? Visibility.Visible : Visibility.Collapsed;
+                VM.BtBrush = !n.BluetoothOn ? dim : n.BluetoothDevices.Count > 0 ? VM.PrimaryBrush : VM.AccentBrush;
+                VM.BtTip = !n.BluetoothOn ? "Bluetooth: off"
+                    : n.BluetoothDevices.Count == 0 ? "Bluetooth: on, nothing connected"
+                    : "Bluetooth: " + string.Join(", ", n.BluetoothDevices);
+            }
+            catch (Exception ex) { Log.Error("Connections refresh", ex); }
+            finally { _netRefreshing = false; }
+        }
+
+        private void Wifi_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(WifiButton);
+            var stack = new StackPanel { MinWidth = 230 };
+            stack.Children.Add(new TextBlock { Text = VM.WifiTip, Margin = new Thickness(8, 4, 8, 8), TextWrapping = TextWrapping.Wrap });
+            var open = MenuButton("\uE713", "Wi-Fi settings and networks");
+            open.Click += (s, a) => { popup.IsOpen = false; ConnectivityService.OpenSettings("network-wifi"); };
+            stack.Children.Add(open);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void Lan_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(LanButton);
+            var stack = new StackPanel { MinWidth = 230 };
+            stack.Children.Add(new TextBlock { Text = VM.LanTip + (_net.LanName != null ? "\n" + _net.LanName : ""), Margin = new Thickness(8, 4, 8, 8), TextWrapping = TextWrapping.Wrap });
+            var open = MenuButton("\uE713", "Ethernet settings");
+            open.Click += (s, a) => { popup.IsOpen = false; ConnectivityService.OpenSettings("network-ethernet"); };
+            stack.Children.Add(open);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void Bt_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(BtButton);
+            var stack = new StackPanel { MinWidth = 240 };
+            stack.Children.Add(new TextBlock { Text = _net.BluetoothOn ? "Bluetooth is on" : "Bluetooth is off", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            foreach (var d in _net.BluetoothDevices)
+                stack.Children.Add(new TextBlock { Text = "\u2022 " + d, Margin = new Thickness(12, 1, 8, 1) });
+            var toggle = MenuButton("\uE702", _net.BluetoothOn ? "Turn Bluetooth off" : "Turn Bluetooth on");
+            toggle.Click += async (s, a) =>
+            {
+                popup.IsOpen = false;
+                if (!await ConnectivityService.SetBluetoothAsync(!_net.BluetoothOn))
+                    Notify("Windows didn't allow the Bluetooth change. Try it from Bluetooth settings.");
+                await Task.Delay(800);
+                await RefreshConnectionsAsync();
+            };
+            stack.Children.Add(toggle);
+            var open = MenuButton("\uE713", "Bluetooth and devices settings");
+            open.Click += (s, a) => { popup.IsOpen = false; ConnectivityService.OpenSettings("bluetooth"); };
+            stack.Children.Add(open);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
 
         // =====================================================================
         // Game mode

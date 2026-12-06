@@ -99,6 +99,8 @@ namespace NexusDock.Views
             Toggle("Edge glow", S.EdgeGlow, v => { S.EdgeGlow = v; Changed(); });
             Toggle("Media controls when something is playing", S.ShowMedia, v => { S.ShowMedia = v; Changed(); });
             Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
+            Toggle("Wi-Fi, Ethernet and Bluetooth status", S.ShowConnections, v => { S.ShowConnections = v; Changed(); },
+                "Icons light up when connected. Hover for details; click for quick actions. Windows may need Location turned on to show your Wi-Fi network's name.");
 
             // ---------- Taskbar ----------
             Section("Windows taskbar");
@@ -192,6 +194,29 @@ namespace NexusDock.Views
             add.Click += (s, e) => { S.Lists.Add(new AppList { Name = "List " + (S.Lists.Count + 1) }); Changed(true); Rebuild(); };
             _root.Children.Add(add);
             Hint("Tip: drag .exe files or shortcuts onto the dock to pin them. Middle-click a list's tab to open all of its apps.");
+
+            // ---------- PC care ----------
+            Section("PC care");
+            Hint("Safe cleanup tools. There's deliberately no registry cleaner: Microsoft doesn't support them, and they can break Windows for no real speed gain.");
+            var care = new WrapPanel();
+            var junk = Ui.Button("Clean junk files…");
+            junk.Click += (s, e) => new JunkWindow { Owner = this }.Show();
+            var startup = Ui.Button("Startup apps…");
+            startup.Click += (s, e) => new StartupAppsWindow { Owner = this }.Show();
+            var repair = Ui.Button("Repair Windows…");
+            repair.Click += (s, e) =>
+            {
+                if (MessageBox.Show(this, "This runs Microsoft's own repair tools (DISM, then System File Checker) in an admin window. " +
+                        "It can take 15–30 minutes and is safe to use while you work.\n\nStart now?", "Repair Windows",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && !WindowsRepair.Run())
+                    MessageBox.Show(this, "Admin approval was declined, so the repair didn't start.", "Nexus Dock");
+            };
+            care.Children.Add(junk);
+            care.Children.Add(startup);
+            care.Children.Add(repair);
+            _root.Children.Add(care);
+            Toggle("After uninstalling from the dock, look for leftover folders", S.ScanLeftovers, v => { S.ScanLeftovers = v; _dock.SaveSettings(); },
+                "You approve every folder, and removed ones go to the Recycle Bin.");
 
             // ---------- Startup & backup ----------
             Section("Startup and backup");

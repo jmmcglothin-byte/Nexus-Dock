@@ -36,6 +36,7 @@ namespace NexusDock.Models
         public bool EdgeGlow { get; set; } = true;
         public bool ShowMedia { get; set; } = true;
         public bool ShowAudio { get; set; } = true;
+        public bool ShowConnections { get; set; } = true;
 
         // Taskbar
         public bool AutoHideTaskbar { get; set; } = false;
@@ -68,6 +69,9 @@ namespace NexusDock.Models
         public List<string> HiddenFromTop { get; set; } = new List<string>();
         public bool Seeded { get; set; } = false;
         public int TopCount { get; set; } = 10;
+
+        // PC care
+        public bool ScanLeftovers { get; set; } = true;
 
         // Startup
         public bool StartWithWindows { get; set; } = false;

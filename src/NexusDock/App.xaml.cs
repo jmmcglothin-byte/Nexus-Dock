@@ -26,6 +26,19 @@ namespace NexusDock
                 return;
             }
 
+            int i = Array.FindIndex(e.Args, a => a.Equals("--delete-paths", StringComparison.OrdinalIgnoreCase));
+            if (i >= 0 && i + 1 < e.Args.Length)
+            {
+                Environment.Exit(LeftoverFinder.RunElevatedDelete(e.Args[i + 1]));
+                return;
+            }
+            i = Array.FindIndex(e.Args, a => a.Equals("--startup-set", StringComparison.OrdinalIgnoreCase));
+            if (i >= 0 && i + 1 < e.Args.Length)
+            {
+                Environment.Exit(StartupManager.RunElevatedSet(e.Args[i + 1]));
+                return;
+            }
+
             _instance = new Mutex(true, SensorHost.DockMutexName, out bool first);
             if (!first)
             {

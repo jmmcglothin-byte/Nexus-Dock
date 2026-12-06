@@ -15,6 +15,7 @@ namespace NexusDock.Services
         public string SizeText { get; set; }
         public string UninstallCommand { get; set; }
         public string PackageFullName { get; set; } // Microsoft Store app
+        public string InstallLocation { get; set; }
         public bool IsStoreApp => PackageFullName != null;
     }
 
@@ -77,7 +78,8 @@ namespace NexusDock.Services
                                 DisplayName = k.GetValue("DisplayName") as string ?? Path.GetFileNameWithoutExtension(exe),
                                 Publisher = k.GetValue("Publisher") as string ?? "Unknown",
                                 SizeText = sizeKb.HasValue ? FormatSize(sizeKb.Value * 1024L) : "Unknown",
-                                UninstallCommand = cmd
+                                UninstallCommand = cmd,
+                                InstallLocation = loc
                             };
                         }
                     }
