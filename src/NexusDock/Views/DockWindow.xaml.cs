@@ -172,6 +172,19 @@ namespace NexusDock.Views
                 ? new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
                 : SystemParameters.WorkArea;
             const double margin = 8;
+
+            // Shrink the whole dock if it's longer than the screen edge it sits on (lots of apps, vertical on 1080p, etc.).
+            double length = S.Vertical ? ActualHeight : ActualWidth;
+            double room = (S.Vertical ? area.Height : area.Width) - 2 * margin;
+            double natural = length / _fitScale;
+            double fit = natural > room ? Math.Max(0.55, room / natural) : 1.0;
+            if (Math.Abs(fit - _fitScale) > 0.01)
+            {
+                _fitScale = fit;
+                MainStack.LayoutTransform = fit < 1 ? new ScaleTransform(fit, fit) : Transform.Identity;
+                return; // SizeChanged will call Reposition again with the new size
+            }
+
             if (!S.Vertical)
             {
                 Left = area.Left + (area.Width - ActualWidth) / 2;
@@ -183,6 +196,8 @@ namespace NexusDock.Views
                 Left = S.VerticalEdge == "Right" ? area.Right - ActualWidth - margin : area.Left + margin;
             }
         }
+
+        private double _fitScale = 1.0;
 
         private PlacementMode PopupPlacement()
         {
