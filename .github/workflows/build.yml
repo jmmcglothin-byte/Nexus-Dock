@@ -12,7 +12,14 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repo uses SHA-256 object IDs, which actions/checkout doesn't support yet, so clone with git directly.
+      - name: Check out
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" .
+          git log -1 --oneline
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -38,6 +45,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.ref_name }}
           name: Nexus Dock build ${{ github.run_number }}
           make_latest: true
           files: |
