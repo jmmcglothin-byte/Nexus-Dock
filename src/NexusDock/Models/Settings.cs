@@ -33,7 +33,9 @@ namespace NexusDock.Models
         public bool Vertical { get; set; } = false;
         public string HorizontalEdge { get; set; } = "Bottom"; // Bottom | Top
         public string VerticalEdge { get; set; } = "Left";     // Left | Right
-        public bool EdgeGlow { get; set; } = true;
+        public bool EdgeGlow { get; set; } = true;        // kept so old settings files still load
+        public string NeonMode { get; set; } = "Flow";   // Off | Solid | Flow | Rainbow
+        public double NeonSpeed { get; set; } = 1.0;     // 0.2 .. 3
         public bool ShowMedia { get; set; } = true;
         public bool ShowAudio { get; set; } = true;
         public bool ShowConnections { get; set; } = true;

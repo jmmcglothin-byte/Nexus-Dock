@@ -47,7 +47,7 @@ namespace NexusDock.Views
         private IntPtr _hwnd;
         private bool _noBackdrop;
         private bool _hiddenByUser;
-        private readonly Ellipse[] _edgeDots = new Ellipse[SignalRgbService.EdgeLeds];
+        private double _neonPhase;
         private bool _lightsWereStreaming;
         private string _effectBeforeOverride;
         private bool _alertEffectActive;
@@ -63,7 +63,7 @@ namespace NexusDock.Views
 
             SourceInitialized += OnSourceInitialized;
             Loaded += (s, e) => Reposition();
-            SizeChanged += (s, e) => { Reposition(); LayoutEdgeDots(); };
+            SizeChanged += (s, e) => Reposition();
             DragOver += Window_DragOver;
             Drop += Window_Drop;
 
@@ -74,15 +74,7 @@ namespace NexusDock.Views
                 ToolTipService.SetInitialShowDelay(g, 400);
             }
 
-            for (int i = 0; i < _edgeDots.Length; i++)
-            {
-                _edgeDots[i] = new Ellipse
-                {
-                    Width = 5, Height = 5, Fill = new SolidColorBrush(_primary), Opacity = 0.55,
-                    Effect = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 7, Color = _primary, Opacity = 0.9 }
-                };
-                EdgeCanvas.Children.Add(_edgeDots[i]);
-            }
+
 
             _sensors.Updated += d => Dispatcher.BeginInvoke(new Action(() => OnSensors(d)));
             _media.Changed += () => Dispatcher.BeginInvoke(new Action(OnMediaChanged));
@@ -227,18 +219,22 @@ namespace NexusDock.Views
             VM.ShowMedia = S.ShowMedia;
             VM.ShowAudio = S.ShowAudio;
             VM.ShowConnections = S.ShowConnections;
-            foreach (var d in _edgeDots) d.Visibility = S.EdgeGlow ? Visibility.Visible : Visibility.Collapsed;
+            bool neonOn = S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge);
+            NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
             ApplyTint();
 
             _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
             _game.SetEnabled(S.GameModeEnabled);
 
-            if (S.SignalRgbEnabled) { _srgb.Start(); _lightTimer.Start(); EnsurePlugin(); }
-            else { _srgb.Stop(); _lightTimer.Stop(); _lightsWereStreaming = true; RenderLights(); }
+            if (S.SignalRgbEnabled) { _srgb.Start(); EnsurePlugin(); }
+            else _srgb.Stop();
+            _lightTimer.Start(); // drives the neon tube animation and SignalRGB frames
+            _lightsWereStreaming = true;
+            RenderLights();
 
             StartupService.SetStartWithWindows(S.StartWithWindows);
-            Dispatcher.BeginInvoke(new Action(() => { Reposition(); LayoutEdgeDots(); }), DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(new Action(Reposition), DispatcherPriority.Loaded);
         }
 
         private bool _pluginChecked;
@@ -270,6 +266,7 @@ namespace NexusDock.Views
             VM.PrimaryBrush = Frozen(_primary);
             VM.AccentBrush = Frozen(_accent);
             _lightsWereStreaming = true; // force a repaint of the default light colors
+            _neonStaticPainted = false;
             RenderLights();
         }
 
@@ -1140,36 +1137,13 @@ namespace NexusDock.Views
         // Lighting (SignalRGB zones or the dock's own colors)
         // =====================================================================
 
-        private void LayoutEdgeDots()
-        {
-            double w = Root.ActualWidth, h = Root.ActualHeight;
-            if (w <= 0 || h <= 0) return;
-            double inset = 1.5, iw = w - 2 * inset, ih = h - 2 * inset, per = 2 * (iw + ih);
-            for (int i = 0; i < _edgeDots.Length; i++)
-            {
-                double d = (i + 0.5) / _edgeDots.Length * per, x, y;
-                if (d < iw) { x = d; y = 0; }
-                else if (d < iw + ih) { x = iw; y = d - iw; }
-                else if (d < 2 * iw + ih) { x = iw - (d - iw - ih); y = ih; }
-                else { x = 0; y = ih - (d - 2 * iw - ih); }
-                Canvas.SetLeft(_edgeDots[i], inset + x - 2.5);
-                Canvas.SetTop(_edgeDots[i], inset + y - 2.5);
-            }
-        }
-
         private void RenderLights()
         {
             bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
-            if (!streaming && !_lightsWereStreaming) return; // defaults already painted
-            _lightsWereStreaming = streaming;
             Color[] frame = streaming ? _srgb.Snapshot() : null;
-
-            for (int i = 0; i < _edgeDots.Length; i++)
-            {
-                bool fromSrgb = streaming && S.ZoneEdge;
-                Color c = fromSrgb ? frame[i] : _primary;
-                SetDot(_edgeDots[i], c, fromSrgb ? 1.0 : 0.55);
-            }
+            RenderNeon(streaming, frame);
+            if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults
+            _lightsWereStreaming = streaming;
 
             foreach (var app in VM.Apps)
             {
@@ -1193,12 +1167,52 @@ namespace NexusDock.Views
             }
         }
 
-        private static void SetDot(Ellipse dot, Color c, double opacity)
+        private bool _neonStaticPainted;
+
+        /// <summary>Paints the neon tube: SignalRGB colors when streaming, otherwise the chosen mode.</summary>
+        private void RenderNeon(bool streaming, Color[] frame)
         {
-            if (dot.Fill is SolidColorBrush b && b.Color == c && Math.Abs(dot.Opacity - opacity) < 0.01) return;
-            dot.Fill = Frozen(c);
-            dot.Opacity = opacity;
-            if (dot.Effect is DropShadowEffect fx) fx.Color = c;
+            if (NeonCore.Visibility != Visibility.Visible) return;
+            Color[] stops;
+            if (streaming && S.ZoneEdge)
+            {
+                stops = new Color[SignalRgbService.EdgeLeds];
+                Array.Copy(frame, stops, stops.Length);
+                _neonStaticPainted = false;
+            }
+            else if (S.NeonMode == "Solid" || S.NeonMode == "Off")
+            {
+                if (_neonStaticPainted) return; // nothing moves, so paint once
+                stops = new[] { _primary };
+                _neonStaticPainted = true;
+            }
+            else
+            {
+                _neonStaticPainted = false;
+                _neonPhase = (_neonPhase + 0.004 * Math.Clamp(S.NeonSpeed, 0.2, 3)) % 1.0;
+                const int n = 36;
+                stops = new Color[n];
+                for (int i = 0; i < n; i++)
+                {
+                    double t = ((double)i / n + _neonPhase) % 1.0;
+                    if (S.NeonMode == "Rainbow")
+                    {
+                        WallpaperColors.HsvToRgb(t * 360, 0.85, 1.0, out double r, out double g, out double b);
+                        stops[i] = Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
+                    }
+                    else
+                    {
+                        // Flow: primary -> accent -> primary, a smooth wave travelling around the tube.
+                        double f = 0.5 - 0.5 * Math.Cos(t * 2 * Math.PI * 2);
+                        stops[i] = Color.FromRgb(
+                            (byte)(_primary.R + (_accent.R - _primary.R) * f),
+                            (byte)(_primary.G + (_accent.G - _primary.G) * f),
+                            (byte)(_primary.B + (_accent.B - _primary.B) * f));
+                    }
+                }
+            }
+            NeonCore.SetColors(stops);
+            NeonGlow.SetColors(stops);
         }
 
         // =====================================================================

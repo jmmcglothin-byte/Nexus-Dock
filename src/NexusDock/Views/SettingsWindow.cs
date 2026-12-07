@@ -96,7 +96,9 @@ namespace NexusDock.Views
                 v => { S.Vertical = v == "Vertical"; Changed(); });
             Pills("Horizontal dock sits at", new[] { "Bottom", "Top" }, S.HorizontalEdge, v => { S.HorizontalEdge = v; Changed(); });
             Pills("Vertical dock sits at", new[] { "Left", "Right" }, S.VerticalEdge, v => { S.VerticalEdge = v; Changed(); });
-            Toggle("Edge glow", S.EdgeGlow, v => { S.EdgeGlow = v; Changed(); });
+            Pills("Neon border", new[] { "Off", "Solid", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); });
+            SliderRow("Neon color-shift speed", 1, 10, Math.Round(S.NeonSpeed / 0.3), v => $"{v:0}", v => { S.NeonSpeed = v * 0.3; Changed(); });
+            Hint("Flow drifts between your two colors; Rainbow cycles every color. When SignalRGB control is on with the Edge strip zone, SignalRGB drives the tube instead.");
             Toggle("Media controls when something is playing", S.ShowMedia, v => { S.ShowMedia = v; Changed(); });
             Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
             Toggle("Wi-Fi, Ethernet and Bluetooth status", S.ShowConnections, v => { S.ShowConnections = v; Changed(); },
