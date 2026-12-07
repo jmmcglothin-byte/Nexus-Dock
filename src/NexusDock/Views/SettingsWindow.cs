@@ -150,22 +150,21 @@ namespace NexusDock.Views
             // ---------- SignalRGB ----------
             Section("SignalRGB");
             Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); },
-                "Turning this on installs the Nexus Dock plugin automatically. Restart SignalRGB afterwards, then find \"Nexus Dock\" under Devices.");
+                "Turn this on, then use \"Add to SignalRGB\" below once. The dock then appears under Devices in SignalRGB.");
             _srgbStatus = Hint("");
             RefreshStatus();
             if (S.SignalRgbEnabled)
             {
-                var install = Ui.Button(SignalRgbService.PluginInstalled ? "Reinstall the Nexus Dock plugin" : "Install the Nexus Dock plugin");
+                var install = Ui.Button("Add to SignalRGB");
                 install.HorizontalAlignment = HorizontalAlignment.Left;
                 install.Click += (s, e) =>
                 {
-                    if (SignalRgbService.InstallPlugin(out string err))
-                    {
-                        install.Content = "Plugin installed ✓";
-                        MessageBox.Show(this, "Plugin installed.\n\nRestart SignalRGB, then the dock appears under Devices as \"Nexus Dock\". " +
-                            "Place it on your layout like any other device.", "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
-                    }
-                    else install.Content = "Install failed: " + err;
+                    if (SignalRgbService.OpenAddonInstall())
+                        MessageBox.Show(this, "SignalRGB will open and ask to install the Nexus Dock add-on. Approve it, " +
+                            "then \"Nexus Dock\" appears under Devices. Place it on your layout like any other device.\n\n" +
+                            "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
+                            "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
+                    else install.Content = "Couldn't open SignalRGB. Is it installed?";
                 };
                 _root.Children.Add(install);
                 Hint("Zones (turn one off to keep your dock colors there):");
@@ -252,8 +251,7 @@ namespace NexusDock.Views
             if (_srgbStatus == null) return;
             if (!S.SignalRgbEnabled) { _srgbStatus.Text = "● Off: the dock uses its own colors"; _srgbStatus.Foreground = Ui.Dim; }
             else if (_dock.SignalRgbStreaming) { _srgbStatus.Text = "● Connected: SignalRGB is driving the dock"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)); }
-            else if (!SignalRgbService.PluginInstalled) { _srgbStatus.Text = "● Plugin not installed yet"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
-            else { _srgbStatus.Text = "● Waiting for SignalRGB (is it running, with Nexus Dock enabled under Devices?)"; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
+            else { _srgbStatus.Text = "● Waiting for SignalRGB. Add the add-on below if you have not yet, and check Nexus Dock is enabled under Devices."; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
         }
 
         // =====================================================================

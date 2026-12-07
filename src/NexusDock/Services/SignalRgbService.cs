@@ -98,6 +98,41 @@ namespace NexusDock.Services
 
         // ---------- plugin install ----------
 
+        public const string AddonRepo = "https://github.com/jmmcglothin-byte/NexusDock-SignalRGB";
+
+        /// <summary>
+        /// SignalRGB only loads network devices from add-ons, so this opens SignalRGB's own add-on installer
+        /// for the public NexusDock-SignalRGB repo.
+        /// </summary>
+        public static bool OpenAddonInstall()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("signalrgb://addon/install?url=" + AddonRepo) { UseShellExecute = true });
+                Log.Info("Opened SignalRGB add-on install for " + AddonRepo);
+                return true;
+            }
+            catch (Exception ex) { Log.Error("SignalRGB add-on install link", ex); return false; }
+        }
+
+        /// <summary>Removes the copy older builds put in Documents\WhirlwindFX\Plugins (SignalRGB ignores it there).</summary>
+        public static void RemoveLegacyPluginCopy()
+        {
+            foreach (var docs in new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents")
+            })
+            {
+                try
+                {
+                    string f = Path.Combine(docs, "WhirlwindFX", "Plugins", "NexusDock.js");
+                    if (File.Exists(f)) { File.Delete(f); Log.Info("Removed old plugin copy at " + f); }
+                }
+                catch (Exception ex) { Log.Error("Remove old plugin copy", ex); }
+            }
+        }
+
         /// <summary>Installs the plugin if it's missing, or replaces it if this build carries a different version.</summary>
         public static PluginInstallResult EnsurePluginCurrent(out string error)
         {

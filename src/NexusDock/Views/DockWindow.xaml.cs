@@ -243,18 +243,19 @@ namespace NexusDock.Views
 
         private bool _pluginChecked;
 
-        /// <summary>Installs or updates the SignalRGB plugin automatically while SignalRGB control is on.</summary>
+        /// <summary>The first time SignalRGB control is on, offer SignalRGB's own add-on installer.</summary>
         private void EnsurePlugin()
         {
             if (_pluginChecked) return;
             _pluginChecked = true;
-            var result = SignalRgbService.EnsurePluginCurrent(out string error);
-            if (result == PluginInstallResult.Installed)
-                Notify("SignalRGB plugin installed. Restart SignalRGB, then find \"Nexus Dock\" under Devices.");
-            else if (result == PluginInstallResult.Updated)
-                Notify("SignalRGB plugin updated. Restart SignalRGB to load the new version.");
-            else if (result == PluginInstallResult.Failed)
-                Notify("Couldn't install the SignalRGB plugin: " + error, warning: true);
+            SignalRgbService.RemoveLegacyPluginCopy();
+            if (!S.SignalRgbAddonOffered)
+            {
+                S.SignalRgbAddonOffered = true;
+                SaveSettings();
+                if (SignalRgbService.OpenAddonInstall())
+                    Notify("SignalRGB is opening to add Nexus Dock. Approve the add-on there, then find \"Nexus Dock\" under Devices.");
+            }
         }
 
         private void ApplyColors()
