@@ -54,12 +54,12 @@
 
     <Grid x:Name="Root">
         <Border x:Name="TintLayer" Background="{Binding TintBrush}" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="8" />
-        <c:NeonBorder x:Name="NeonGlow" IsHitTestVisible="False" Thickness="7" Inset="3" Radius="8" Opacity="0.85">
+        <c:NeonBorder x:Name="NeonGlow" IsHitTestVisible="False" Thickness="3" Inset="1.5" Radius="8" Opacity="0.5">
             <c:NeonBorder.Effect>
-                <BlurEffect Radius="12" KernelType="Gaussian" RenderingBias="Performance" />
+                <BlurEffect x:Name="NeonBlur" Radius="4" KernelType="Gaussian" RenderingBias="Performance" />
             </c:NeonBorder.Effect>
         </c:NeonBorder>
-        <c:NeonBorder x:Name="NeonCore" IsHitTestVisible="False" Thickness="2" Inset="1.5" Radius="8" />
+        <c:NeonBorder x:Name="NeonCore" IsHitTestVisible="False" Thickness="1.6" Inset="1" Radius="8" />
 
         <StackPanel x:Name="MainStack" Orientation="{Binding PanelOrientation}" Margin="10,8">
 

@@ -48,6 +48,8 @@ namespace NexusDock.Views
         private bool _noBackdrop;
         private bool _hiddenByUser;
         private double _neonPhase;
+        private readonly System.Diagnostics.Stopwatch _neonClock = System.Diagnostics.Stopwatch.StartNew();
+        private long _lastLightFrame;
         private int _runningTick;
         private bool _runningAppsBusy;
         private List<RunningApp> _runningAll = new List<RunningApp>();
@@ -88,7 +90,15 @@ namespace NexusDock.Views
                 if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
             };
             _profileTimer.Tick += (s, e) => CheckProfiles();
-            _lightTimer.Tick += (s, e) => RenderLights();
+            // Lighting runs on the display's own frame clock (capped near 60 fps) so motion is smooth.
+            System.Windows.Media.CompositionTarget.Rendering += (s, e) =>
+            {
+                if (!IsVisible) return;
+                long now = _neonClock.ElapsedMilliseconds;
+                if (now - _lastLightFrame < 15) return;
+                _lastLightFrame = now;
+                RenderLights();
+            };
 
             _game = new GameModeService(() => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero });
             _game.Entered += OnGameEntered;
@@ -249,7 +259,12 @@ namespace NexusDock.Views
 
             if (S.SignalRgbEnabled) { _srgb.Start(); EnsurePlugin(); }
             else _srgb.Stop();
-            _lightTimer.Start(); // drives the neon tube animation and SignalRGB frames
+            // (lighting is driven by CompositionTarget.Rendering)
+            if (!S.NeonDefaultsV2) { S.NeonDefaultsV2 = true; if (S.NeonMode == "Flow") S.NeonMode = "Comet"; SaveSettings(); }
+            double glow = Math.Clamp(S.NeonGlow, 0, 1);
+            NeonGlow.Opacity = glow * 0.9;
+            NeonGlow.Visibility = glow <= 0.01 || NeonCore.Visibility != Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            NeonBlur.Radius = 2 + glow * 6;
             _lightsWereStreaming = true;
             RenderLights();
 
@@ -1344,25 +1359,49 @@ namespace NexusDock.Views
             else
             {
                 _neonStaticPainted = false;
-                _neonPhase = (_neonPhase + 0.004 * Math.Clamp(S.NeonSpeed, 0.2, 3)) % 1.0;
-                const int n = 36;
+                // Time-based, so the speed is steady whatever the frame rate. 1x = one lap about every 8 seconds.
+                double speed = Math.Clamp(S.NeonSpeed, 0.3, 3);
+                _neonPhase = (_neonClock.Elapsed.TotalSeconds * 0.125 * speed) % 1.0;
+                const int n = 72;
                 stops = new Color[n];
                 for (int i = 0; i < n; i++)
                 {
-                    double t = ((double)i / n + _neonPhase) % 1.0;
-                    if (S.NeonMode == "Rainbow")
+                    double pos = (i + 0.5) / n; // where this stop sits around the loop
+                    if (S.NeonMode == "Comet")
                     {
-                        WallpaperColors.HsvToRgb(t * 360, 0.85, 1.0, out double r, out double g, out double b);
-                        stops[i] = Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
+                        // A bright head runs clockwise; the tail behind it fades out smoothly.
+                        double behind = (_neonPhase - pos + 1.0) % 1.0;     // 0 at the head, growing along the tail
+                        double tail = 0.42;
+                        double k = behind < tail ? Math.Pow(1 - behind / tail, 2.2) : 0;
+                        // A second, fainter comet on the opposite side keeps the loop alive.
+                        double behind2 = (_neonPhase + 0.5 - pos + 2.0) % 1.0;
+                        double k2 = behind2 < tail * 0.6 ? 0.45 * Math.Pow(1 - behind2 / (tail * 0.6), 2.2) : 0;
+                        double glowK = Math.Max(k, k2);
+                        double mix = Math.Clamp(behind / tail, 0, 1);       // head in accent, tail fades through primary
+                        Color head = _accent, body = _primary;
+                        byte a = (byte)(18 + 237 * glowK);                   // faint base so the tube is still visible
+                        stops[i] = Color.FromArgb(a,
+                            (byte)(head.R + (body.R - head.R) * mix),
+                            (byte)(head.G + (body.G - head.G) * mix),
+                            (byte)(head.B + (body.B - head.B) * mix));
                     }
                     else
                     {
-                        // Flow: primary -> accent -> primary, a smooth wave travelling around the tube.
-                        double f = 0.5 - 0.5 * Math.Cos(t * 2 * Math.PI * 2);
-                        stops[i] = Color.FromRgb(
-                            (byte)(_primary.R + (_accent.R - _primary.R) * f),
-                            (byte)(_primary.G + (_accent.G - _primary.G) * f),
-                            (byte)(_primary.B + (_accent.B - _primary.B) * f));
+                        double t = (pos + _neonPhase) % 1.0;
+                        if (S.NeonMode == "Rainbow")
+                        {
+                            WallpaperColors.HsvToRgb(t * 360, 0.85, 1.0, out double r, out double g, out double b);
+                            stops[i] = Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
+                        }
+                        else
+                        {
+                            // Flow: primary -> accent -> primary, a smooth wave travelling around the tube.
+                            double f = 0.5 - 0.5 * Math.Cos(t * 2 * Math.PI * 2);
+                            stops[i] = Color.FromRgb(
+                                (byte)(_primary.R + (_accent.R - _primary.R) * f),
+                                (byte)(_primary.G + (_accent.G - _primary.G) * f),
+                                (byte)(_primary.B + (_accent.B - _primary.B) * f));
+                        }
                     }
                 }
             }

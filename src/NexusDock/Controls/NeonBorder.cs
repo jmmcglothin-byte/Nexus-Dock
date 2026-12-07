@@ -11,7 +11,7 @@ namespace NexusDock.Controls
     public class NeonBorder : FrameworkElement
     {
         private Color[] _colors = { Color.FromRgb(46, 230, 201) };
-        private const int Segments = 260;
+        private const int Segments = 200;
 
         public double Thickness { get; set; } = 2.5;
         public double Radius { get; set; } = 8;
@@ -36,15 +36,25 @@ namespace NexusDock.Controls
             double straightW = w - 2 * r, straightH = h - 2 * r, arc = Math.PI * r / 2;
             double total = 2 * straightW + 2 * straightH + 4 * arc;
 
+            // Each short piece is drawn with a gradient between its two end colors, so the tube is one continuous
+            // blend with no beads where pieces meet.
             Point prev = PointAt(0, w, h, r, straightW, straightH, arc);
+            Color prevColor = ColorAt(0);
             for (int i = 1; i <= Segments; i++)
             {
-                double d = total * i / Segments;
-                Point p = PointAt(d, w, h, r, straightW, straightH, arc);
-                Color c = ColorAt((i - 0.5) / Segments);
-                var pen = new Pen(new SolidColorBrush(c), Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                dc.DrawLine(pen, new Point(prev.X + Inset, prev.Y + Inset), new Point(p.X + Inset, p.Y + Inset));
+                double t = (double)i / Segments;
+                Point p = PointAt(total * t, w, h, r, straightW, straightH, arc);
+                Color c = ColorAt(t % 1.0);
+                if (prevColor.A > 2 || c.A > 2)
+                {
+                    var a = new Point(prev.X + Inset, prev.Y + Inset);
+                    var b = new Point(p.X + Inset, p.Y + Inset);
+                    var brush = new LinearGradientBrush(prevColor, c, a, b) { MappingMode = BrushMappingMode.Absolute };
+                    var pen = new Pen(brush, Thickness) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat };
+                    dc.DrawLine(pen, a, b);
+                }
                 prev = p;
+                prevColor = c;
             }
         }
 
@@ -58,7 +68,8 @@ namespace NexusDock.Controls
             int a = (int)Math.Floor(pos) % n, b = (a + 1) % n;
             double f = pos - Math.Floor(pos);
             Color ca = _colors[a], cb = _colors[b];
-            return Color.FromRgb(
+            return Color.FromArgb(
+                (byte)(ca.A + (cb.A - ca.A) * f),
                 (byte)(ca.R + (cb.R - ca.R) * f),
                 (byte)(ca.G + (cb.G - ca.G) * f),
                 (byte)(ca.B + (cb.B - ca.B) * f));

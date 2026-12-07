@@ -98,9 +98,10 @@ namespace NexusDock.Views
                 v => { S.Vertical = v == "Vertical"; Changed(); });
             Pills("Horizontal dock sits at", new[] { "Bottom", "Top" }, S.HorizontalEdge, v => { S.HorizontalEdge = v; Changed(); });
             Pills("Vertical dock sits at", new[] { "Left", "Right" }, S.VerticalEdge, v => { S.VerticalEdge = v; Changed(); });
-            Pills("Neon border", new[] { "Off", "Solid", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); });
+            Pills("Neon border", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); });
+            SliderRow("Neon glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); });
             SliderRow("Neon color-shift speed", 1, 10, Math.Round(S.NeonSpeed / 0.3), v => $"{v:0}", v => { S.NeonSpeed = v * 0.3; Changed(); });
-            Hint("Flow drifts between your two colors; Rainbow cycles every color. When SignalRGB control is on with the Edge strip zone, SignalRGB drives the tube instead.");
+            Hint("Comet runs a light around the border with a fading tail; Flow drifts between your two colors; Rainbow cycles every color. Glow strength 0 keeps just the thin line. When SignalRGB control is on with the Edge strip zone, SignalRGB drives the tube instead.");
             Toggle("Media controls when something is playing", S.ShowMedia, v => { S.ShowMedia = v; Changed(); });
             Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
             Toggle("Running apps section", S.ShowRunningApps, v => { S.ShowRunningApps = v; Changed(); },
