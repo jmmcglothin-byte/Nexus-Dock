@@ -1,0 +1,15 @@
+Nexus Dock - quick start
+
+1. Extract this zip (right-click > Extract All). Don't run it from inside the zip.
+2. Double-click NexusDock.exe.
+   If Windows SmartScreen warns, click "More info" > "Run anyway" (the app isn't code-signed).
+3. Approve the admin prompt so CPU/GPU temperatures work.
+   To stop that prompt at every startup: dock Settings (the ... button) > Temperatures and alerts >
+   "Skip the admin prompt at startup".
+4. SignalRGB: Settings > SignalRGB > turn on control > "Install the Nexus Dock plugin", then restart SignalRGB.
+   (NexusDock.js is included here too, in case you'd rather copy it to Documents\WhirlwindFX\Plugins yourself.)
+
+Hotkeys: Ctrl+Alt+D show/hide the dock, Ctrl+Alt+T peek at a hidden taskbar.
+Quit from the tray icon (bottom-right, near the clock).
+
+If something goes wrong, the log is at %AppData%\NexusDock\log.txt

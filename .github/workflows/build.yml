@@ -34,6 +34,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item publish/NexusDock.exe dist/
           Copy-Item src/NexusDock/Plugin/NexusDock.js dist/
+          New-Item -ItemType Directory -Force -Path zipdir/NexusDock | Out-Null
+          Copy-Item dist/NexusDock.exe, dist/NexusDock.js, "Read me first.txt" zipdir/NexusDock/
+          Compress-Archive -Path zipdir/NexusDock -DestinationPath dist/NexusDock.zip -Force
           Get-ChildItem dist | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
@@ -49,8 +52,9 @@ jobs:
           name: Nexus Dock build ${{ github.run_number }}
           make_latest: true
           files: |
+            dist/NexusDock.zip
             dist/NexusDock.exe
             dist/NexusDock.js
           body: |
-            Download **NexusDock.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed:
+            Download **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed:
             click **More info → Run anyway**.
