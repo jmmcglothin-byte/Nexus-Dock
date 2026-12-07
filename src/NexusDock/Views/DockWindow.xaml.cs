@@ -48,6 +48,10 @@ namespace NexusDock.Views
         private bool _noBackdrop;
         private bool _hiddenByUser;
         private double _neonPhase;
+        private int _runningTick;
+        private bool _runningAppsBusy;
+        private List<RunningApp> _runningAll = new List<RunningApp>();
+        private const int RunningShown = 8;
         private bool _lightsWereStreaming;
         private string _effectBeforeOverride;
         private bool _alertEffectActive;
@@ -78,7 +82,11 @@ namespace NexusDock.Views
 
             _sensors.Updated += d => Dispatcher.BeginInvoke(new Action(() => OnSensors(d)));
             _media.Changed += () => Dispatcher.BeginInvoke(new Action(OnMediaChanged));
-            _runningTimer.Tick += async (s, e) => await RefreshRunningAsync();
+            _runningTimer.Tick += async (s, e) =>
+            {
+                await RefreshRunningAsync();
+                if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
+            };
             _profileTimer.Tick += (s, e) => CheckProfiles();
             _lightTimer.Tick += (s, e) => RenderLights();
 
@@ -168,14 +176,18 @@ namespace NexusDock.Views
             // Shrink the whole dock if it's longer than the screen edge it sits on (lots of apps, vertical on 1080p, etc.).
             double length = S.Vertical ? ActualHeight : ActualWidth;
             double room = (S.Vertical ? area.Height : area.Width) - 2 * margin;
-            double natural = length / _fitScale;
-            double fit = natural > room ? Math.Max(0.55, room / natural) : 1.0;
-            if (Math.Abs(fit - _fitScale) > 0.01)
+            double want = Math.Clamp(S.DockScale, 0.7, 1.5);
+            double natural = length / _fitScale;            // length at 100%
+            double scale = Math.Min(want, Math.Max(0.5, room / natural));
+            if (_scaleDirty || Math.Abs(scale - _fitScale) > 0.01)
             {
-                _fitScale = fit;
-                MainStack.LayoutTransform = fit < 1 ? new ScaleTransform(fit, fit) : Transform.Identity;
+                _scaleDirty = false;
+                if (Math.Abs(scale - _fitScale) <= 0.001) goto place;
+                _fitScale = scale;
+                MainStack.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? Transform.Identity : new ScaleTransform(scale, scale);
                 return; // SizeChanged will call Reposition again with the new size
             }
+            place:
 
             if (!S.Vertical)
             {
@@ -190,6 +202,7 @@ namespace NexusDock.Views
         }
 
         private double _fitScale = 1.0;
+        private bool _scaleDirty = true;
 
         private PlacementMode PopupPlacement()
         {
@@ -219,6 +232,13 @@ namespace NexusDock.Views
             VM.ShowMedia = S.ShowMedia;
             VM.ShowAudio = S.ShowAudio;
             VM.ShowConnections = S.ShowConnections;
+            VM.ShowLabels = S.ShowLabels;
+            VM.TaskManagerVisibility = S.ShowTaskManager ? Visibility.Visible : Visibility.Collapsed;
+            VM.PowerVisibility = S.ShowPower ? Visibility.Visible : Visibility.Collapsed;
+            VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
+            if (!S.ShowRunningApps) { VM.RunningApps.Clear(); VM.RunningVisibility = Visibility.Collapsed; }
+            else _ = RefreshRunningAppsAsync();
+            _scaleDirty = true; // re-apply the dock size
             bool neonOn = S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge);
             NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
@@ -881,6 +901,141 @@ namespace NexusDock.Views
 
         public string SensorStatus => _sensors.HelperConnected ? "Connected" : _helperStatus;
         public bool SignalRgbStreaming => _srgb.IsStreaming;
+
+        // =====================================================================
+        // Running apps, Task Manager, power, Start
+        // =====================================================================
+
+        private async Task RefreshRunningAppsAsync()
+        {
+            if (_runningAppsBusy || !S.ShowRunningApps) return;
+            _runningAppsBusy = true;
+            try
+            {
+                var list = await Task.Run(() => RunningAppsService.List());
+                _runningAll = list;
+                var shown = list.Take(RunningShown).ToList();
+                bool same = shown.Count == VM.RunningApps.Count &&
+                            shown.Select(a => a.ExePath + a.HasWindow).SequenceEqual(VM.RunningApps.Select(v => v.App.ExePath + v.App.HasWindow));
+                if (!same)
+                {
+                    var icons = VM.RunningApps.ToDictionary(v => v.App.ExePath, v => v.Icon, StringComparer.OrdinalIgnoreCase);
+                    VM.RunningApps.Clear();
+                    foreach (var a in shown)
+                    {
+                        var vm = new RunningAppVM { App = a, Icon = icons.TryGetValue(a.ExePath, out var ic) ? ic : null };
+                        VM.RunningApps.Add(vm);
+                        if (vm.Icon == null)
+                        {
+                            var img = await Task.Run(() => AppCatalog.GetIcon(a.ExePath));
+                            vm.Icon = img;
+                        }
+                    }
+                }
+                VM.RunningVisibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch (Exception ex) { Log.Error("Running apps", ex); }
+            finally { _runningAppsBusy = false; }
+        }
+
+        private void Running_LeftUp(object sender, MouseButtonEventArgs e)
+        {
+            if (((FrameworkElement)sender).Tag is RunningAppVM vm) RunningAppsService.Open(vm.App);
+        }
+
+        private void Running_RightUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!(((FrameworkElement)sender).Tag is RunningAppVM vm)) return;
+            e.Handled = true;
+            ShowRunningMenu((FrameworkElement)sender, vm.App);
+        }
+
+        private void ShowRunningMenu(FrameworkElement target, RunningApp app, Popup parent = null)
+        {
+            var popup = NewPopup(target);
+            var stack = new StackPanel { MinWidth = 200 };
+            stack.Children.Add(new TextBlock { Text = app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            void Item(string glyph, string text, Action act, bool danger = false)
+            {
+                var b = MenuButton(glyph, text, danger);
+                b.Click += (s, e) => { popup.IsOpen = false; if (parent != null) parent.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+            Item("\uE768", "Open", () => RunningAppsService.Open(app));
+            Item("\uE718", "Pin to the dock", () =>
+            {
+                var list = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList) ?? S.Lists.FirstOrDefault();
+                if (list == null) { list = new AppList { Name = "Pinned", Glyph = "\uE718" }; S.Lists.Add(list); RebuildTabs(); }
+                AddToList(list, app.ExePath);
+                if (S.ActiveList == list.Id) RebuildApps();
+            });
+            Item("\uE838", "Open file location", () => AppCatalog.OpenFileLocation(app.ExePath));
+            Item("\uE711", "Close app", async () =>
+            {
+                int n = await Task.Run(() => RunningAppsService.Close(app));
+                Notify(n > 0 ? $"Closed {app.Name}" : $"Couldn't close {app.Name} (it may need admin rights)");
+                await RefreshRunningAppsAsync();
+            }, danger: true);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private async void RunningMore_Click(object sender, RoutedEventArgs e)
+        {
+            await RefreshRunningAppsAsync();
+            var popup = NewPopup(RunningMoreButton);
+            var stack = new StackPanel { Width = 280 };
+            stack.Children.Add(new TextBlock { Text = "Running apps", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            var list = new StackPanel();
+            foreach (var a in _runningAll)
+            {
+                var app = a;
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(new Image { Source = AppCatalog.GetIcon(app.ExePath), Width = 20, Height = 20, Margin = new Thickness(0, 0, 10, 0) });
+                row.Children.Add(new TextBlock { Text = app.Name + (app.HasWindow ? "" : "  (background)"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 });
+                var b = new Button { Content = row, Style = (Style)FindResource("GlassButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 5, 8, 5) };
+                b.Click += (s, a2) => { popup.IsOpen = false; RunningAppsService.Open(app); };
+                b.MouseRightButtonUp += (s, a2) => { a2.Handled = true; ShowRunningMenu(b, app, popup); };
+                list.Children.Add(b);
+            }
+            if (_runningAll.Count == 0) list.Children.Add(new TextBlock { Text = "Nothing running", Opacity = 0.6, Margin = new Thickness(8) });
+            stack.Children.Add(new ScrollViewer { Content = list, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void TaskManager_Click(object sender, RoutedEventArgs e) => SystemActions.OpenTaskManager();
+
+        private void Start_Click(object sender, RoutedEventArgs e)
+        {
+            // Let the click finish first so the Start menu isn't closed again by focus returning to the dock.
+            Dispatcher.BeginInvoke(new Action(SystemActions.OpenStartMenu), DispatcherPriority.Background);
+        }
+
+        private void Power_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(PowerButton);
+            var stack = new StackPanel { MinWidth = 200 };
+            void Item(string glyph, string text, Action act, string confirm = null, bool danger = false)
+            {
+                var b = MenuButton(glyph, text, danger);
+                b.Click += (s, a) =>
+                {
+                    popup.IsOpen = false;
+                    if (confirm != null && MessageBox.Show(this, confirm, "Nexus Dock", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        return;
+                    act();
+                };
+                stack.Children.Add(b);
+            }
+            Item("\uE72E", "Lock", SystemActions.Lock);
+            Item("\uE708", "Sleep", SystemActions.Sleep);
+            Item("\uE748", "Sign out", SystemActions.SignOut, "Sign out now? Unsaved work in open apps may be lost.");
+            Item("\uE777", "Restart", () => { Cleanup(); SystemActions.Restart(); }, "Restart your PC now? Unsaved work in open apps may be lost.", danger: true);
+            Item("\uE7E8", "Shut down", () => { Cleanup(); SystemActions.Shutdown(); }, "Shut down your PC now? Unsaved work in open apps may be lost.", danger: true);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
 
         // =====================================================================
         // File Explorer (normal / administrator)

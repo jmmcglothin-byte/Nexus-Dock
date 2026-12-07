@@ -61,19 +61,87 @@ namespace NexusDock.Services
 
         // ---------- icons ----------
 
+        // Shell icon calls need a single-threaded (STA) COM thread; on thread-pool threads Windows can hand back
+        // the blank "paper" document icon. All icon work runs on this dedicated STA thread instead.
+        private static readonly System.Collections.Concurrent.BlockingCollection<(string path, System.Threading.Tasks.TaskCompletionSource<ImageSource> tcs)> IconQueue = new();
+        private static int _genericIndex = -2;
+
+        static AppCatalog()
+        {
+            var t = new System.Threading.Thread(() =>
+            {
+                foreach (var job in IconQueue.GetConsumingEnumerable())
+                {
+                    ImageSource img = null;
+                    try { img = LoadIconBest(job.path); } catch (Exception ex) { Log.Error("Icon worker", ex); }
+                    job.tcs.TrySetResult(img);
+                }
+            }) { IsBackground = true, Name = "IconLoader" };
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+        }
+
         public static ImageSource GetIcon(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
-            return IconCache.GetOrAdd(path, LoadIcon);
+            if (IconCache.TryGetValue(path, out var cached)) return cached;
+            var tcs = new System.Threading.Tasks.TaskCompletionSource<ImageSource>();
+            IconQueue.Add((path, tcs));
+            var img = tcs.Task.Wait(8000) ? tcs.Task.Result : null;
+            if (img != null) IconCache[path] = img; // failures aren't cached, so they get retried next time
+            return img;
         }
 
-        private static ImageSource LoadIcon(string path)
+        /// <summary>Tries the path, then a shortcut's target, then the exe's embedded icon; skips the blank document icon.</summary>
+        private static ImageSource LoadIconBest(string path)
         {
+            var img = LoadIcon(path, out bool generic);
+            if (img != null && !generic) return img;
+
+            string target = ResolveTarget(path);
+            if (!string.IsNullOrEmpty(target) && !target.Equals(path, StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+            {
+                var t = LoadIcon(target, out bool g2);
+                if (t != null && !g2) return t;
+            }
+
+            string exe = File.Exists(target) ? target : path;
+            if (File.Exists(exe))
+            {
+                try
+                {
+                    using var ico = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                    if (ico != null)
+                    {
+                        var src = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                        src.Freeze();
+                        return src;
+                    }
+                }
+                catch { }
+            }
+            return generic ? null : img;
+        }
+
+        private static int GenericIndex()
+        {
+            if (_genericIndex != -2) return _genericIndex;
+            var info = new Native.SHFILEINFO();
+            const uint SHGFI_USEFILEATTRIBUTES = 0x10;
+            IntPtr r = Native.SHGetFileInfo("x.nexusdock-unknown", 0x80, ref info, (uint)Marshal.SizeOf(info), Native.SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES);
+            _genericIndex = r == IntPtr.Zero ? -1 : info.iIcon;
+            return _genericIndex;
+        }
+
+        private static ImageSource LoadIcon(string path, out bool generic)
+        {
+            generic = false;
             try
             {
                 var info = new Native.SHFILEINFO();
                 IntPtr r = Native.SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf(info), Native.SHGFI_SYSICONINDEX);
                 if (r == IntPtr.Zero) return null;
+                generic = info.iIcon == GenericIndex();
                 Guid iidImageList = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
                 if (Native.SHGetImageList(Native.SHIL_EXTRALARGE, ref iidImageList, out IntPtr himl) != 0 || himl == IntPtr.Zero)
                     return null;

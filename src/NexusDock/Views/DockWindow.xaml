@@ -129,7 +129,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Grid x:Name="Slot" Width="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
-                                  Height="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  Height="{Binding DataContext.SlotHeight, RelativeSource={RelativeSource AncestorType=Window}}"
                                   Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" Tag="{Binding}"
                                   MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
                                   MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
@@ -137,7 +137,11 @@
                                 <Grid.RenderTransform>
                                     <TranslateTransform />
                                 </Grid.RenderTransform>
-                                <Border x:Name="Tile" Margin="6,4,6,8" Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                <TextBlock Text="{Binding Name}" FontSize="10" Opacity="0.8" TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                                           VerticalAlignment="Bottom" Margin="2,0,2,7"
+                                           Visibility="{Binding DataContext.LabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Border x:Name="Tile" Margin="6,4,6,8" Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" VerticalAlignment="Top"
+                                        Height="{Binding DataContext.IconSize, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CornerRadius="{Binding DataContext.IconCorner, RelativeSource={RelativeSource AncestorType=Window}}">
                                     <Image Source="{Binding Icon}" Margin="5" RenderOptions.BitmapScalingMode="HighQuality" />
                                 </Border>
@@ -175,6 +179,30 @@
 
             <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
 
+            <!-- Running apps (like the right side of the taskbar) -->
+            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding RunningVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ItemsControl ItemsSource="{Binding RunningApps}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="{Binding PanelOrientation}" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="30" Height="30" Margin="2" CornerRadius="8" Background="Transparent" Cursor="Hand"
+                                    ToolTip="{Binding Tip}" Tag="{Binding}" Opacity="{Binding Dim}"
+                                    MouseLeftButtonUp="Running_LeftUp" MouseRightButtonUp="Running_RightUp">
+                                <Image Source="{Binding Icon}" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="RunningMoreButton" Style="{StaticResource ToolButton}" Content="&#xE70E;" Click="RunningMore_Click"
+                        ToolTip="All running apps" />
+                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+            </StackPanel>
+
             <!-- Connections -->
             <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding ConnectionsVisibility}"
                         VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -191,12 +219,30 @@
             <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
                         ToolTip="File Explorer (normal or as administrator)" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
+                        ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
                         ToolTip="All installed apps" />
                 <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"
                         ToolTip="Switch audio output" Visibility="{Binding AudioVisibility}" />
                 <Button Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
+                <Button x:Name="PowerButton" Style="{StaticResource ToolButton}" Content="&#xE7E8;" Click="Power_Click"
+                        ToolTip="Shut down, restart, sleep, lock or sign out" Visibility="{Binding PowerVisibility}" />
                 <Button x:Name="SettingsButton" Style="{StaticResource ToolButton}" Content="&#xE712;" Click="Settings_Click" ToolTip="Settings" />
+            </StackPanel>
+
+            <!-- Start -->
+            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding StartVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
+                <Button x:Name="StartButton" Style="{StaticResource GlassButton}" Width="40" Height="40" Margin="2" Click="Start_Click" ToolTip="Start">
+                    <Canvas Width="18" Height="18">
+                        <Rectangle Canvas.Left="0" Canvas.Top="0" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="9.6" Canvas.Top="0" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="0" Canvas.Top="9.6" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="9.6" Canvas.Top="9.6" Width="8.4" Height="8.4" Fill="{Binding AccentBrush}" />
+                    </Canvas>
+                </Button>
             </StackPanel>
         </StackPanel>
     </Grid>

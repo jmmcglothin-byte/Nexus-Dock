@@ -44,6 +44,15 @@ namespace NexusDock.ViewModels
         }
     }
 
+    public class RunningAppVM : Observable
+    {
+        public NexusDock.Services.RunningApp App { get; set; }
+        public string Name => App.Name;
+        public string Tip => App.Name + (App.HasWindow ? "" : " (running in the background)") + "\nClick to open · right-click to close";
+        private ImageSource _icon; public ImageSource Icon { get => _icon; set => Set(ref _icon, value); }
+        public double Dim => App.HasWindow ? 1.0 : 0.7;
+    }
+
     public class TabVM : Observable
     {
         public string Id { get; set; }
@@ -92,8 +101,9 @@ namespace NexusDock.ViewModels
         public double SepHeight => IsHorizontal ? 28 : 1;
 
         private double _iconSize = 44;
-        public double IconSize { get => _iconSize; set { if (Set(ref _iconSize, value)) { Raise(nameof(SlotSize)); Raise(nameof(IconCorner)); } } }
+        public double IconSize { get => _iconSize; set { if (Set(ref _iconSize, value)) { Raise(nameof(SlotSize)); Raise(nameof(IconCorner)); Raise(nameof(SlotHeight)); } } }
         public double SlotSize => _iconSize + 12;
+        // SlotHeight depends on SlotSize; raised from IconSize's setter too.
         public CornerRadius IconCorner => new CornerRadius(_iconSize * 0.28);
 
         private Brush _primary = new SolidColorBrush(Color.FromRgb(0x2E, 0xE6, 0xC9)); public Brush PrimaryBrush { get => _primary; set => Set(ref _primary, value); }
@@ -113,6 +123,16 @@ namespace NexusDock.ViewModels
 
         private Visibility _emptyHint = Visibility.Collapsed; public Visibility EmptyHint { get => _emptyHint; set => Set(ref _emptyHint, value); }
         public string OrientationGlyph => IsHorizontal ? "" : "";
+
+        // Labels, running apps, extra buttons
+        private bool _showLabels; public bool ShowLabels { get => _showLabels; set { if (Set(ref _showLabels, value)) { Raise(nameof(LabelVisibility)); Raise(nameof(SlotHeight)); } } }
+        public Visibility LabelVisibility => _showLabels ? Visibility.Visible : Visibility.Collapsed;
+        public double SlotHeight => SlotSize + (_showLabels ? 14 : 0);
+        public ObservableCollection<RunningAppVM> RunningApps { get; } = new ObservableCollection<RunningAppVM>();
+        private Visibility _runningVis = Visibility.Collapsed; public Visibility RunningVisibility { get => _runningVis; set => Set(ref _runningVis, value); }
+        private Visibility _taskMgrVis = Visibility.Visible; public Visibility TaskManagerVisibility { get => _taskMgrVis; set => Set(ref _taskMgrVis, value); }
+        private Visibility _powerVis = Visibility.Collapsed; public Visibility PowerVisibility { get => _powerVis; set => Set(ref _powerVis, value); }
+        private Visibility _startVis = Visibility.Visible; public Visibility StartVisibility { get => _startVis; set => Set(ref _startVis, value); }
 
         // Connections
         private bool _showConnections = true; public bool ShowConnections { get => _showConnections; set { if (Set(ref _showConnections, value)) Raise(nameof(ConnectionsVisibility)); } }

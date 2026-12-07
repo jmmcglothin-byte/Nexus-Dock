@@ -91,7 +91,9 @@ namespace NexusDock.Views
             ColorRow("Accent color", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
             Toggle("Match colors to my wallpaper", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); });
             SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); });
-            SliderRow("Icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
+            SliderRow("Dock size", 70, 150, Math.Round(S.DockScale * 100), v => $"{v:0}%", v => { S.DockScale = v / 100; Changed(); });
+            SliderRow("App icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
+            Toggle("Show app names under icons", S.ShowLabels, v => { S.ShowLabels = v; Changed(); });
             Pills("Layout", new[] { "Horizontal", "Vertical" }, S.Vertical ? "Vertical" : "Horizontal",
                 v => { S.Vertical = v == "Vertical"; Changed(); });
             Pills("Horizontal dock sits at", new[] { "Bottom", "Top" }, S.HorizontalEdge, v => { S.HorizontalEdge = v; Changed(); });
@@ -101,6 +103,12 @@ namespace NexusDock.Views
             Hint("Flow drifts between your two colors; Rainbow cycles every color. When SignalRGB control is on with the Edge strip zone, SignalRGB drives the tube instead.");
             Toggle("Media controls when something is playing", S.ShowMedia, v => { S.ShowMedia = v; Changed(); });
             Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
+            Toggle("Running apps section", S.ShowRunningApps, v => { S.ShowRunningApps = v; Changed(); },
+                "Apps that are open or running in the background, like the right side of the taskbar. Click to open, right-click to close or pin.");
+            Toggle("Task Manager button", S.ShowTaskManager, v => { S.ShowTaskManager = v; Changed(); });
+            Toggle("Power button (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => { S.ShowPower = v; Changed(); },
+                "Shut down, restart and sign out always ask you to confirm first.");
+            Toggle("Start button at the end of the dock", S.ShowStart, v => { S.ShowStart = v; Changed(); });
             Toggle("Wi-Fi, Ethernet and Bluetooth status", S.ShowConnections, v => { S.ShowConnections = v; Changed(); },
                 "Icons light up when connected. Hover for details; click for quick actions. Windows may need Location turned on to show your Wi-Fi network's name.");
 
