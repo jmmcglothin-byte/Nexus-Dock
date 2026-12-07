@@ -50,7 +50,9 @@ namespace NexusDock.Controls
                     var a = new Point(prev.X + Inset, prev.Y + Inset);
                     var b = new Point(p.X + Inset, p.Y + Inset);
                     var brush = new LinearGradientBrush(prevColor, c, a, b) { MappingMode = BrushMappingMode.Absolute };
-                    var pen = new Pen(brush, Thickness) { StartLineCap = PenLineCap.Flat, EndLineCap = PenLineCap.Flat };
+                    // Square caps overlap neighbours by half the thickness, which hides the hairline seams between pieces.
+                    // Colors are opaque, so the overlap never shows as a brighter bead.
+                    var pen = new Pen(brush, Thickness) { StartLineCap = PenLineCap.Square, EndLineCap = PenLineCap.Square };
                     dc.DrawLine(pen, a, b);
                 }
                 prev = p;

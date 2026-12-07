@@ -1379,11 +1379,13 @@ namespace NexusDock.Views
                         double glowK = Math.Max(k, k2);
                         double mix = Math.Clamp(behind / tail, 0, 1);       // head in accent, tail fades through primary
                         Color head = _accent, body = _primary;
-                        byte a = (byte)(18 + 237 * glowK);                   // faint base so the tube is still visible
-                        stops[i] = Color.FromArgb(a,
-                            (byte)(head.R + (body.R - head.R) * mix),
-                            (byte)(head.G + (body.G - head.G) * mix),
-                            (byte)(head.B + (body.B - head.B) * mix));
+                        double cr = head.R + (body.R - head.R) * mix, cg = head.G + (body.G - head.G) * mix, cb = head.B + (body.B - head.B) * mix;
+                        // Fade into a dim version of the tube (opaque), so overlapping pieces never leave seams or beads.
+                        double baseR = 8 + _primary.R * 0.16, baseG = 22 + _primary.G * 0.16, baseB = 26 + _primary.B * 0.16;
+                        stops[i] = Color.FromRgb(
+                            (byte)Math.Min(255, baseR + (cr - baseR) * glowK),
+                            (byte)Math.Min(255, baseG + (cg - baseG) * glowK),
+                            (byte)Math.Min(255, baseB + (cb - baseB) * glowK));
                     }
                     else
                     {
