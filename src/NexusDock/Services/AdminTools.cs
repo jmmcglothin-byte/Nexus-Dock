@@ -1,0 +1,84 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows.Forms;
+
+namespace NexusDock.Services
+{
+    /// <summary>File Explorer, an elevated file browser, and an elevated terminal.</summary>
+    public static class AdminTools
+    {
+        public static void OpenExplorer()
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Error("Open Explorer", ex); }
+        }
+
+        /// <summary>Starts NexusDock.exe --admin-browser elevated (one UAC prompt).</summary>
+        public static bool OpenAdminFileBrowser()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--admin-browser") { UseShellExecute = true, Verb = "runas" });
+                return true;
+            }
+            catch (Win32Exception) { return false; }
+            catch (Exception ex) { Log.Error("Admin file browser", ex); return false; }
+        }
+
+        public static bool OpenAdminTerminal()
+        {
+            foreach (var exe in new[] { "wt.exe", "powershell.exe" })
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
+                    return true;
+                }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return false; } // user declined UAC
+                catch { /* Windows Terminal missing: fall back to PowerShell */ }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Elevated side: the Windows file dialog running as administrator. It browses protected folders, and its
+        /// right-click menu copies, renames, deletes and opens files with admin rights. Choosing files opens them
+        /// elevated. Loops until the user cancels.
+        /// </summary>
+        public static void RunAdminFileBrowser()
+        {
+            Application.EnableVisualStyles();
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            string folder = Environment.GetFolderPath(Environment.SpecialFolder.MyComputer);
+            while (true)
+            {
+                using var dlg = new OpenFileDialog
+                {
+                    Title = "Administrator: File browser (right-click for copy, rename, delete, open)",
+                    Filter = "All files|*.*",
+                    Multiselect = true,
+                    CheckFileExists = true,
+                    DereferenceLinks = false,
+                    RestoreDirectory = false,
+                    InitialDirectory = folder
+                };
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                foreach (var f in dlg.FileNames)
+                {
+                    try
+                    {
+                        folder = Path.GetDirectoryName(f) ?? folder;
+                        Process.Start(new ProcessStartInfo(f) { UseShellExecute = true, WorkingDirectory = folder });
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Couldn't open " + Path.GetFileName(f) + ":\n" + ex.Message, "Nexus Dock",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+            }
+        }
+    }
+}

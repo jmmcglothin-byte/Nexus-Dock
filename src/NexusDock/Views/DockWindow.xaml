@@ -184,6 +184,8 @@
 
             <!-- Tools -->
             <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
+                        ToolTip="File Explorer (normal or as administrator)" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
                         ToolTip="All installed apps" />
                 <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"

@@ -26,6 +26,13 @@ namespace NexusDock
                 return;
             }
 
+            if (e.Args.Contains("--admin-browser", StringComparer.OrdinalIgnoreCase))
+            {
+                AdminTools.RunAdminFileBrowser();
+                Environment.Exit(0);
+                return;
+            }
+
             int i = Array.FindIndex(e.Args, a => a.Equals("--delete-paths", StringComparison.OrdinalIgnoreCase));
             if (i >= 0 && i + 1 < e.Args.Length)
             {

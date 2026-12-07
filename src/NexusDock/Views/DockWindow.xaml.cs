@@ -886,6 +886,38 @@ namespace NexusDock.Views
         public bool SignalRgbStreaming => _srgb.IsStreaming;
 
         // =====================================================================
+        // File Explorer (normal / administrator)
+        // =====================================================================
+
+        private void Explorer_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(ExplorerButton);
+            var stack = new StackPanel { MinWidth = 250 };
+            void Item(string glyph, string text, Action act)
+            {
+                var b = MenuButton(glyph, text);
+                b.Click += (s, a) => { popup.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+            Item("\uEC50", "File Explorer", () => AdminTools.OpenExplorer());
+            Item("\uE7EF", "File browser as administrator", () =>
+            {
+                if (!AdminTools.OpenAdminFileBrowser()) Notify("Admin approval was declined, so the admin file browser didn't open.");
+            });
+            Item("\uE756", "Terminal as administrator", () =>
+            {
+                if (!AdminTools.OpenAdminTerminal()) Notify("Admin approval was declined, so the terminal didn't open.");
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Windows doesn't allow File Explorer itself to run as administrator, so the admin browser is a file window running with admin rights.",
+                Opacity = 0.55, FontSize = 11, TextWrapping = TextWrapping.Wrap, MaxWidth = 250, Margin = new Thickness(8, 6, 8, 2)
+            });
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        // =====================================================================
         // All installed apps
         // =====================================================================
 
