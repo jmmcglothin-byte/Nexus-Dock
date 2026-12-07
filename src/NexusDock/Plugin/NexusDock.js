@@ -1,7 +1,7 @@
 // Nexus Dock — SignalRGB network add-on.
 //
 // Makes the Nexus Dock app on this PC show up in SignalRGB as a lighting device with three zones:
-//   * Edge strip     — 26 LEDs around the dock's glass border
+//   * Edge strip     — 48 LEDs around the dock's neon border
 //   * App underglow  — 12 LEDs, one under each app slot
 //   * Gauge rings    — 3 LEDs for the CPU, GPU and RAM rings
 // Every frame the colors under each LED on your SignalRGB layout are sent to the dock over UDP on
@@ -11,10 +11,10 @@
 // %USERPROFILE%\Documents\WhirlwindFX\Plugins and restart SignalRGB.
 
 export function Name() { return "Nexus Dock"; }
-export function Version() { return "1.0.0"; }
+export function Version() { return "1.1.0"; }
 export function Type() { return "network"; }
 export function Publisher() { return "Nexus Dock"; }
-export function Size() { return [32, 6]; }
+export function Size() { return [48, 8]; }
 export function DefaultPosition() { return [40, 120]; }
 export function DefaultScale() { return 6.0; }
 export function SubdeviceController() { return false; }
@@ -38,7 +38,7 @@ export function ControllableParameters() {
 
 const DOCK_IP = "127.0.0.1";
 const DOCK_PORT = 47555;
-const EDGE = 26;
+const EDGE = 48;
 const UNDERGLOW = 12;
 const RINGS = 3;
 
@@ -65,8 +65,8 @@ function perimeter(w, h, n) {
 
 function buildLayout() {
 	const vertical = (typeof dockLayout !== "undefined" && dockLayout === "Vertical");
-	const w = vertical ? 6 : 32;
-	const h = vertical ? 32 : 6;
+	const w = vertical ? 8 : 48;
+	const h = vertical ? 48 : 8;
 	const names = [];
 	const positions = [];
 
@@ -74,14 +74,14 @@ function buildLayout() {
 
 	// Gauges sit at the start of the long axis, then the app slots follow.
 	for (let i = 0; i < UNDERGLOW; i++) {
-		const along = 8 + i * 2;
+		const along = 12 + i * 3;
 		names.push("App " + (i + 1));
-		positions.push(vertical ? [3, along] : [along, 3]);
+		positions.push(vertical ? [4, along] : [along, 4]);
 	}
 	for (let i = 0; i < RINGS; i++) {
-		const along = 1 + i * 2;
+		const along = 2 + i * 3;
 		names.push(["CPU ring", "GPU ring", "RAM ring"][i]);
-		positions.push(vertical ? [2, along] : [along, 2]);
+		positions.push(vertical ? [3, along] : [along, 3]);
 	}
 
 	leds = positions;

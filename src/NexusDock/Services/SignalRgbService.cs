@@ -23,12 +23,14 @@ namespace NexusDock.Services
     public sealed class SignalRgbService : IDisposable
     {
         public const int Port = 47555;
-        public const int EdgeLeds = 26, UnderglowLeds = 12, RingLeds = 3;
-        public const int TotalLeds = EdgeLeds + UnderglowLeds + RingLeds;
+        public const int UnderglowLeds = 12, RingLeds = 3;
+        public const int MaxLeds = 255;
+        /// <summary>Edge LEDs in the latest frame: 48 with the current plugin, 26 with the first version.</summary>
+        public int EdgeLeds { get; private set; } = 48;
 
         private UdpClient _udp;
         private CancellationTokenSource _cts;
-        private readonly Color[] _frame = new Color[TotalLeds];
+        private Color[] _frame = new Color[MaxLeds];
         private DateTime _lastFrame = DateTime.MinValue;
         private readonly object _gate = new object();
 
@@ -75,7 +77,8 @@ namespace NexusDock.Services
                     if (count == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
                     lock (_gate)
                     {
-                        for (int i = 0; i < Math.Min(count, TotalLeds); i++)
+                        if (count > UnderglowLeds + RingLeds) EdgeLeds = count - UnderglowLeds - RingLeds;
+                        for (int i = 0; i < Math.Min(count, MaxLeds); i++)
                         {
                             int o = 5 + i * 3;
                             if (o + 2 >= b.Length) break;

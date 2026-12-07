@@ -48,6 +48,8 @@ namespace NexusDock.Views
         private bool _noBackdrop;
         private bool _hiddenByUser;
         private double _neonPhase;
+        private double[] _smooth;
+        private long _lastSmoothMs;
         private readonly System.Diagnostics.Stopwatch _neonClock = System.Diagnostics.Stopwatch.StartNew();
         private long _lastLightFrame;
         private int _runningTick;
@@ -1319,7 +1321,7 @@ namespace NexusDock.Views
             {
                 if (streaming && S.ZoneUnderglow && app.Slot < SignalRgbService.UnderglowLeds)
                 {
-                    Color c = frame[SignalRgbService.EdgeLeds + app.Slot];
+                    Color c = frame[_srgb.EdgeLeds + app.Slot];
                     if (!(app.Underglow is SolidColorBrush sb) || sb.Color != c) app.Underglow = Frozen(c);
                 }
                 else if (app.Underglow != Brushes.Transparent) app.Underglow = Brushes.Transparent;
@@ -1331,7 +1333,7 @@ namespace NexusDock.Views
                 for (int i = 0; i < 3; i++)
                 {
                     if (gauges[i].IsAlert) continue; // alerts always stay red
-                    Color c = frame[SignalRgbService.EdgeLeds + SignalRgbService.UnderglowLeds + i];
+                    Color c = frame[_srgb.EdgeLeds + SignalRgbService.UnderglowLeds + i];
                     if (!(gauges[i].Brush is SolidColorBrush sb) || sb.Color != c) gauges[i].Brush = Frozen(c);
                 }
             }
@@ -1346,8 +1348,27 @@ namespace NexusDock.Views
             Color[] stops;
             if (streaming && S.ZoneEdge)
             {
-                stops = new Color[SignalRgbService.EdgeLeds];
-                Array.Copy(frame, stops, stops.Length);
+                // SignalRGB sends ~30 frames a second; ease toward each new frame so motion glides at the
+                // display's refresh rate instead of stepping.
+                int n = _srgb.EdgeLeds;
+                long nowMs = _neonClock.ElapsedMilliseconds;
+                double dt = Math.Clamp((nowMs - _lastSmoothMs) / 1000.0, 0, 0.1);
+                _lastSmoothMs = nowMs;
+                double follow = 1 - Math.Exp(-dt / 0.035);
+                if (_smooth == null || _smooth.Length != n * 3)
+                {
+                    _smooth = new double[n * 3];
+                    follow = 1;
+                }
+                stops = new Color[n];
+                for (int i = 0; i < n; i++)
+                {
+                    Color target = frame[i];
+                    _smooth[i * 3] += (target.R - _smooth[i * 3]) * follow;
+                    _smooth[i * 3 + 1] += (target.G - _smooth[i * 3 + 1]) * follow;
+                    _smooth[i * 3 + 2] += (target.B - _smooth[i * 3 + 2]) * follow;
+                    stops[i] = Color.FromRgb((byte)Math.Round(_smooth[i * 3]), (byte)Math.Round(_smooth[i * 3 + 1]), (byte)Math.Round(_smooth[i * 3 + 2]));
+                }
                 _neonStaticPainted = false;
             }
             else if (S.NeonMode == "Solid" || S.NeonMode == "Off")
