@@ -110,6 +110,9 @@ namespace NexusDock.Views
             Toggle("Power button (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => { S.ShowPower = v; Changed(); },
                 "Shut down, restart and sign out always ask you to confirm first.");
             Toggle("Start button at the end of the dock", S.ShowStart, v => { S.ShowStart = v; Changed(); });
+            Toggle("Downloads shelf", S.ShowDownloads, v => { S.ShowDownloads = v; Changed(); },
+                "Your newest downloads, ready to open or drag into any app. A badge counts new ones.");
+            Toggle("Pulse the neon border when a download finishes", S.DownloadPulse, v => { S.DownloadPulse = v; _dock.SaveSettings(); });
             Toggle("Wi-Fi, Ethernet and Bluetooth status", S.ShowConnections, v => { S.ShowConnections = v; Changed(); },
                 "Icons light up when connected. Hover for details; click for quick actions. Windows may need Location turned on to show your Wi-Fi network's name.");
 
@@ -191,6 +194,8 @@ namespace NexusDock.Views
 
             // ---------- Lists ----------
             Section("App lists and profiles");
+            Toggle("Context-aware dock", S.ContextAware, v => { S.ContextAware = v; Changed(); },
+                "When an app from one of your lists is in front, the dock switches to that list, then goes back to yours afterwards. Click a tab yourself to override.");
             SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
             if (S.HiddenFromTop.Count > 0)
             {
@@ -487,6 +492,47 @@ namespace NexusDock.Views
             from.LostFocus += (s, e) => SaveHours();
             to.LostFocus += (s, e) => SaveHours();
             stack.Children.Add(prof);
+
+            // Context-aware switching for this list
+            var ctxRow = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ctxRow.Children.Add(new TextBlock { Text = "Show this list while its apps are in front", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var ctxSwitch = Ui.Switch(list.AutoContext, v => { list.AutoContext = v; _dock.SaveSettings(); });
+            Grid.SetColumn(ctxSwitch, 1);
+            ctxRow.Children.Add(ctxSwitch);
+            stack.Children.Add(ctxRow);
+
+            var trig = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+            trig.Children.Add(new TextBlock { Text = "Also switch here for:", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            foreach (var t in list.TriggerApps.ToList())
+            {
+                var name = t;
+                var chip = Ui.Button(System.IO.Path.GetFileNameWithoutExtension(name) + "  \u2715");
+                chip.Padding = new Thickness(8, 2, 8, 2);
+                chip.Margin = new Thickness(0, 2, 4, 2);
+                chip.ToolTip = "Remove " + name;
+                chip.Click += (s, e) => { list.TriggerApps.Remove(name); _dock.SaveSettings(); Rebuild(); };
+                trig.Children.Add(chip);
+            }
+            var addTrig = Ui.Button("+ App…");
+            addTrig.Padding = new Thickness(8, 2, 8, 2);
+            addTrig.Margin = new Thickness(0, 2, 4, 2);
+            addTrig.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Apps and shortcuts|*.exe;*.lnk", DereferenceLinks = true, Multiselect = true };
+                if (dlg.ShowDialog(this) != true) return;
+                foreach (var f in dlg.FileNames)
+                {
+                    string exe = System.IO.Path.GetFileName(AppCatalog.ResolveTarget(f));
+                    if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !list.TriggerApps.Contains(exe, StringComparer.OrdinalIgnoreCase))
+                        list.TriggerApps.Add(exe);
+                }
+                _dock.SaveSettings();
+                Rebuild();
+            };
+            trig.Children.Add(addTrig);
+            stack.Children.Add(trig);
 
             // Apps
             foreach (var app in list.Apps.ToList())

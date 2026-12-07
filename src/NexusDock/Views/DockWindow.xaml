@@ -219,6 +219,17 @@
             <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
                         ToolTip="File Explorer (normal or as administrator)" />
+                <Button x:Name="DownloadsButton" Style="{StaticResource ToolButton}" Click="Downloads_Click"
+                        ToolTip="Downloads shelf" Visibility="{Binding DownloadsVisibility}">
+                    <Grid Width="26" Height="26">
+                        <TextBlock Text="&#xE896;" FontFamily="{StaticResource Glyphs}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border Visibility="{Binding DownloadsBadgeVisibility}" Background="{Binding AccentBrush}" CornerRadius="6"
+                                MinWidth="12" Height="12" Padding="3,0" HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <TextBlock Text="{Binding DownloadsBadge}" FontSize="8.5" FontFamily="Segoe UI" FontWeight="Bold"
+                                       Foreground="#0A1A1F" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                </Button>
                 <Button Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
                         ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"

@@ -48,6 +48,11 @@ namespace NexusDock.Views
         private bool _noBackdrop;
         private bool _hiddenByUser;
         private double _neonPhase;
+        private ContextWatcher _context;
+        private readonly DownloadsService _downloads = new DownloadsService();
+        private string _manualList;          // the list the user picked; context switching returns here
+        private bool _contextActive;
+        private long _pulseUntilMs;
         private double[] _smooth;
         private long _lastSmoothMs;
         private readonly System.Diagnostics.Stopwatch _neonClock = System.Diagnostics.Stopwatch.StartNew();
@@ -103,6 +108,15 @@ namespace NexusDock.Views
             };
 
             _game = new GameModeService(() => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero });
+            _context = new ContextWatcher(() => S, () => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero, _settingsWindow != null ? new WindowInteropHelper(_settingsWindow).Handle : IntPtr.Zero });
+            _context.ListWanted += OnContextList;
+            _downloads.Changed += () => Dispatcher.BeginInvoke(new Action(UpdateDownloadsBadge));
+            _downloads.Finished += path => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                UpdateDownloadsBadge();
+                if (S.ShowDownloads && S.DownloadPulse) _pulseUntilMs = _neonClock.ElapsedMilliseconds + 1600;
+            }));
+            _downloads.Start();
             _game.Entered += OnGameEntered;
             _game.Exited += OnGameExited;
 
@@ -245,6 +259,10 @@ namespace NexusDock.Views
             VM.ShowAudio = S.ShowAudio;
             VM.ShowConnections = S.ShowConnections;
             VM.ShowLabels = S.ShowLabels;
+            VM.DownloadsVisibility = S.ShowDownloads ? Visibility.Visible : Visibility.Collapsed;
+            UpdateDownloadsBadge();
+            _context?.SetEnabled(S.ContextAware);
+            if (!S.ContextAware && _contextActive) OnContextList(null);
             VM.TaskManagerVisibility = S.ShowTaskManager ? Visibility.Visible : Visibility.Collapsed;
             VM.PowerVisibility = S.ShowPower ? Visibility.Visible : Visibility.Collapsed;
             VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
@@ -381,7 +399,11 @@ namespace NexusDock.Views
 
         private void Tab_Click(object sender, RoutedEventArgs e)
         {
-            if (((FrameworkElement)sender).Tag is TabVM tab) SwitchList(tab.Id);
+            if (!(((FrameworkElement)sender).Tag is TabVM tab)) return;
+            _manualList = tab.Id;
+            _contextActive = false;
+            _context?.UserChoseList();
+            SwitchList(tab.Id);
         }
 
         private void Tab_MouseDown(object sender, MouseButtonEventArgs e)
@@ -920,6 +942,155 @@ namespace NexusDock.Views
         public bool SignalRgbStreaming => _srgb.IsStreaming;
 
         // =====================================================================
+        // Context-aware dock
+        // =====================================================================
+
+        private void OnContextList(string listId)
+        {
+            if (listId == null)
+            {
+                if (!_contextActive) return;
+                _contextActive = false;
+                string back = _manualList ?? Settings.TopListId;
+                if (S.ActiveList != back) ShowListTemporarily(back);
+                return;
+            }
+            if (S.ActiveList == listId) return;
+            if (!_contextActive) _manualList = S.ActiveList;
+            _contextActive = true;
+            ShowListTemporarily(listId);
+        }
+
+        // Switches the visible list without saving it, so a restart opens your own list, not the automatic one.
+        private void ShowListTemporarily(string id)
+        {
+            if (id != Settings.TopListId && !S.Lists.Any(l => l.Id == id)) id = Settings.TopListId;
+            S.ActiveList = id;
+            foreach (var t in VM.Tabs) t.IsActive = t.Id == id;
+            RebuildApps();
+        }
+
+        // =====================================================================
+        // Downloads shelf
+        // =====================================================================
+
+        private void UpdateDownloadsBadge()
+        {
+            if (!S.ShowDownloads) { VM.DownloadsBadge = ""; return; }
+            int n = _downloads.CountSince(S.DownloadsSeen);
+            VM.DownloadsBadge = n <= 0 ? "" : n > 9 ? "9+" : n.ToString();
+        }
+
+        private void Downloads_Click(object sender, RoutedEventArgs e)
+        {
+            S.DownloadsSeen = DateTime.Now;
+            SaveSettings();
+            VM.DownloadsBadge = "";
+
+            var popup = NewPopup(DownloadsButton);
+            var stack = new StackPanel { Width = 330 };
+            stack.Children.Add(new TextBlock { Text = "Downloads · drag a file into any app", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            var list = new StackPanel();
+            foreach (var d in _downloads.Latest())
+            {
+                var item = d;
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var icon = new Image { Width = 26, Height = 26, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                text.Children.Add(new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 250 });
+                string sub = item.InProgress ? "Downloading…" : item.IsFolder ? "Folder · " + DownloadsService.Ago(item.Modified)
+                    : WindowsRepair.FormatBytes(item.Bytes) + " · " + DownloadsService.Ago(item.Modified);
+                text.Children.Add(new TextBlock { Text = sub, FontSize = 11, Opacity = item.InProgress ? 0.9 : 0.55,
+                    Foreground = item.InProgress ? VM.AccentBrush : null });
+                Grid.SetColumn(text, 1);
+                row.Children.Add(icon);
+                row.Children.Add(text);
+                var b = new Button { Content = row, Style = (Style)FindResource("GlassButton"), HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(8, 5, 8, 5), ToolTip = item.Path, IsEnabled = !item.InProgress };
+                Task.Run(() => AppCatalog.GetIcon(item.Path)).ContinueWith(t => { if (t.Result != null) icon.Source = t.Result; },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+
+                // Drag out to other apps.
+                Point down = default;
+                bool pressed = false;
+                b.PreviewMouseLeftButtonDown += (s, a) => { down = a.GetPosition(b); pressed = true; };
+                b.PreviewMouseLeftButtonUp += (s, a) => pressed = false;
+                b.PreviewMouseMove += (s, a) =>
+                {
+                    if (!pressed || a.LeftButton != MouseButtonState.Pressed) return;
+                    var p = a.GetPosition(b);
+                    if (Math.Abs(p.X - down.X) < 6 && Math.Abs(p.Y - down.Y) < 6) return;
+                    pressed = false;
+                    popup.StaysOpen = true;
+                    try
+                    {
+                        var data = new DataObject(DataFormats.FileDrop, new[] { item.Path });
+                        DragDrop.DoDragDrop(b, data, DragDropEffects.Copy | DragDropEffects.Link | DragDropEffects.Move);
+                    }
+                    catch (Exception ex) { Log.Error("Drag from downloads", ex); }
+                    popup.IsOpen = false;
+                };
+                b.Click += (s, a) =>
+                {
+                    popup.IsOpen = false;
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Path) { UseShellExecute = true }); }
+                    catch (Exception ex) { Notify("Couldn't open " + item.Name + ": " + ex.Message); }
+                };
+                b.MouseRightButtonUp += (s, a) => { a.Handled = true; ShowDownloadMenu(b, item, popup); };
+                list.Children.Add(b);
+            }
+            if (list.Children.Count == 0) list.Children.Add(new TextBlock { Text = "Your Downloads folder is empty", Opacity = 0.6, Margin = new Thickness(8) });
+            stack.Children.Add(new ScrollViewer { Content = list, MaxHeight = 470, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            var open = MenuButton("\uE838", "Open Downloads folder");
+            open.Click += (s, a) =>
+            {
+                popup.IsOpen = false;
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", AppCatalog.Quote(_downloads.Folder)) { UseShellExecute = true });
+            };
+            stack.Children.Add(open);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void ShowDownloadMenu(FrameworkElement target, DownloadItem item, Popup parent)
+        {
+            var popup = NewPopup(target);
+            popup.Placement = PlacementMode.Right;
+            var stack = new StackPanel { MinWidth = 190 };
+            void Item(string glyph, string text, Action act, bool danger = false)
+            {
+                var b = MenuButton(glyph, text, danger);
+                b.Click += (s, e) => { popup.IsOpen = false; parent.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+            Item("\uE768", "Open", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.Path) { UseShellExecute = true }));
+            Item("\uE838", "Show in folder", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select," + AppCatalog.Quote(item.Path)) { UseShellExecute = true }));
+            Item("\uE8C8", "Copy", () =>
+            {
+                var files = new System.Collections.Specialized.StringCollection { item.Path };
+                Clipboard.SetFileDropList(files);
+                Notify("Copied " + item.Name + ". Paste it anywhere.");
+            });
+            Item("\uE74D", "Move to Recycle Bin", () =>
+            {
+                try
+                {
+                    if (item.IsFolder)
+                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(item.Path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin, Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
+                    else
+                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(item.Path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin, Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
+                }
+                catch (Exception ex) { Notify("Couldn't move it to the Recycle Bin: " + ex.Message); }
+            }, danger: true);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        // =====================================================================
         // Running apps, Task Manager, power, Start
         // =====================================================================
 
@@ -1373,7 +1544,7 @@ namespace NexusDock.Views
             }
             else if (S.NeonMode == "Solid" || S.NeonMode == "Off")
             {
-                if (_neonStaticPainted) return; // nothing moves, so paint once
+                if (_neonStaticPainted && _neonClock.ElapsedMilliseconds > _pulseUntilMs) return; // nothing moves, so paint once
                 stops = new[] { _primary };
                 _neonStaticPainted = true;
             }
@@ -1427,6 +1598,18 @@ namespace NexusDock.Views
                         }
                     }
                 }
+            }
+            // Download finished: a quick accent pulse washes around the whole tube.
+            long left = _pulseUntilMs - _neonClock.ElapsedMilliseconds;
+            if (left > 0)
+            {
+                double f = Math.Sin(Math.PI * (1 - left / 1600.0)) * 0.85;
+                for (int i = 0; i < stops.Length; i++)
+                {
+                    Color c = stops[i];
+                    stops[i] = Color.FromArgb(255, (byte)(c.R + (_accent.R - c.R) * f), (byte)(c.G + (_accent.G - c.G) * f), (byte)(c.B + (_accent.B - c.B) * f));
+                }
+                _neonStaticPainted = false;
             }
             NeonCore.SetColors(stops);
             NeonGlow.SetColors(stops);
@@ -1519,6 +1702,7 @@ namespace NexusDock.Views
         {
             try { _taskbar.Restore(); } catch { }
             try { _srgb.Stop(); } catch { }
+            try { _downloads.Dispose(); } catch { }
             try { _sensors.Dispose(); } catch { }
             try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
             try { _overlay?.Close(); } catch { }

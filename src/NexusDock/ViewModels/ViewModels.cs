@@ -134,6 +134,11 @@ namespace NexusDock.ViewModels
         private Visibility _powerVis = Visibility.Collapsed; public Visibility PowerVisibility { get => _powerVis; set => Set(ref _powerVis, value); }
         private Visibility _startVis = Visibility.Visible; public Visibility StartVisibility { get => _startVis; set => Set(ref _startVis, value); }
 
+        // Downloads shelf
+        private Visibility _dlVis = Visibility.Visible; public Visibility DownloadsVisibility { get => _dlVis; set => Set(ref _dlVis, value); }
+        private string _dlBadge = ""; public string DownloadsBadge { get => _dlBadge; set { if (Set(ref _dlBadge, value)) Raise(nameof(DownloadsBadgeVisibility)); } }
+        public Visibility DownloadsBadgeVisibility => string.IsNullOrEmpty(_dlBadge) ? Visibility.Collapsed : Visibility.Visible;
+
         // Connections
         private bool _showConnections = true; public bool ShowConnections { get => _showConnections; set { if (Set(ref _showConnections, value)) Raise(nameof(ConnectionsVisibility)); } }
         public Visibility ConnectionsVisibility => _showConnections ? Visibility.Visible : Visibility.Collapsed;

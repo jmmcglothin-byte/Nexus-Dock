@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace NexusDock.Models
@@ -18,6 +19,9 @@ namespace NexusDock.Models
         // Optional time-of-day profile: the dock switches to this list when the hour enters the window.
         public int? ActiveFrom { get; set; }
         public int? ActiveTo { get; set; }
+        // Context-aware dock: show this list while one of its apps (or a trigger app) is in front.
+        public bool AutoContext { get; set; } = true;
+        public List<string> TriggerApps { get; set; } = new List<string>(); // exe file names, e.g. "chrome.exe"
     }
 
     public class Settings
@@ -47,6 +51,10 @@ namespace NexusDock.Models
         public bool ShowTaskManager { get; set; } = true;
         public bool ShowPower { get; set; } = false;
         public bool ShowStart { get; set; } = true;
+        public bool ContextAware { get; set; } = true;
+        public bool ShowDownloads { get; set; } = true;
+        public bool DownloadPulse { get; set; } = true;
+        public DateTime DownloadsSeen { get; set; } = DateTime.Now;
 
         // Taskbar
         public bool AutoHideTaskbar { get; set; } = false;
