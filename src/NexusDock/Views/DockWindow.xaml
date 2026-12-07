@@ -14,6 +14,7 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <c:HorizontalVisibilityConverter x:Key="HorizVis" />
         <FontFamily x:Key="Glyphs">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
         <Style x:Key="GlassButton" TargetType="Button">
@@ -61,10 +62,10 @@
         </c:NeonBorder>
         <c:NeonBorder x:Name="NeonCore" IsHitTestVisible="False" Thickness="1.6" Inset="1" Radius="8" />
 
-        <StackPanel x:Name="MainStack" Orientation="{Binding PanelOrientation}" Margin="10,8">
+        <StackPanel x:Name="MainStack" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Margin="10,8">
 
             <!-- Gauges -->
-            <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <StackPanel x:Name="ModGauges" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Border x:Name="CpuGauge" Tag="cpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Cpu.Detail}">
                     <StackPanel>
                         <c:RingGauge Width="36" Height="36" Value="{Binding Cpu.Value}" Text="{Binding Cpu.Text}"
@@ -88,13 +89,11 @@
                 </Border>
             </StackPanel>
 
-            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
-
             <!-- List tabs -->
             <ItemsControl x:Name="TabsList" ItemsSource="{Binding Tabs}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <StackPanel Orientation="{Binding PanelOrientation}" />
+                        <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -114,16 +113,14 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
-
             <!-- Apps -->
-            <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+            <Grid x:Name="ModApps" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="Drop apps here" Opacity="0.55" FontSize="12" Visibility="{Binding EmptyHint}"
                            VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,0" />
                 <ItemsControl x:Name="AppsList" ItemsSource="{Binding Apps}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="{Binding PanelOrientation}" />
+                            <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
@@ -167,25 +164,22 @@
             </Grid>
 
             <!-- Media -->
-            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding MediaVisibility}"
+            <StackPanel x:Name="ModMedia" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding MediaVisibility}"
                         VerticalAlignment="Center" HorizontalAlignment="Center" ToolTip="{Binding MediaTooltip}">
-                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
                 <TextBlock Text="{Binding MediaTitle}" MaxWidth="150" TextTrimming="CharacterEllipsis" FontSize="12"
-                           VerticalAlignment="Center" Margin="2,0,6,0" Visibility="{Binding TitleVisibility}" />
+                           VerticalAlignment="Center" Margin="2,0,6,0" Visibility="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}, Converter={StaticResource HorizVis}}" />
                 <Button Style="{StaticResource ToolButton}" Content="&#xE892;" Click="MediaPrev_Click" ToolTip="Previous" />
                 <Button Style="{StaticResource ToolButton}" Content="{Binding PlayGlyph}" Click="MediaPlay_Click" ToolTip="Play/pause" />
                 <Button Style="{StaticResource ToolButton}" Content="&#xE893;" Click="MediaNext_Click" ToolTip="Next" />
             </StackPanel>
 
-            <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
-
             <!-- Running apps (like the right side of the taskbar) -->
-            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding RunningVisibility}"
+            <StackPanel x:Name="ModRunning" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding RunningVisibility}"
                         VerticalAlignment="Center" HorizontalAlignment="Center">
                 <ItemsControl ItemsSource="{Binding RunningApps}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="{Binding PanelOrientation}" />
+                            <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
@@ -200,11 +194,10 @@
                 </ItemsControl>
                 <Button x:Name="RunningMoreButton" Style="{StaticResource ToolButton}" Content="&#xE70E;" Click="RunningMore_Click"
                         ToolTip="All running apps" />
-                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
             </StackPanel>
 
             <!-- Connections -->
-            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding ConnectionsVisibility}"
+            <StackPanel x:Name="ModConnections" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding ConnectionsVisibility}"
                         VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="WifiButton" Style="{StaticResource ToolButton}" Content="{Binding WifiGlyph}" Foreground="{Binding WifiBrush}"
                         ToolTip="{Binding WifiTip}" Visibility="{Binding WifiVisibility}" Click="Wifi_Click" />
@@ -212,13 +205,10 @@
                         ToolTip="{Binding LanTip}" Visibility="{Binding LanVisibility}" Click="Lan_Click" />
                 <Button x:Name="BtButton" Style="{StaticResource ToolButton}" Content="&#xE702;" Foreground="{Binding BtBrush}"
                         ToolTip="{Binding BtTip}" Visibility="{Binding BtVisibility}" Click="Bt_Click" />
-                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
             </StackPanel>
 
-            <!-- Tools -->
-            <StackPanel Orientation="{Binding PanelOrientation}" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
-                        ToolTip="File Explorer (normal or as administrator)" />
+            <!-- Downloads -->
+            <StackPanel x:Name="ModDownloads" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding DownloadsVisibility}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="DownloadsButton" Style="{StaticResource ToolButton}" Click="Downloads_Click"
                         ToolTip="Downloads shelf" Visibility="{Binding DownloadsVisibility}">
                     <Grid Width="26" Height="26">
@@ -230,6 +220,13 @@
                         </Border>
                     </Grid>
                 </Button>
+            </StackPanel>
+
+            <!-- Tools -->
+            <StackPanel x:Name="ModTools" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
+                        ToolTip="File Explorer (normal or as administrator)" />
+                
                 <Button Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
                         ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
@@ -243,9 +240,8 @@
             </StackPanel>
 
             <!-- Start -->
-            <StackPanel Orientation="{Binding PanelOrientation}" Visibility="{Binding StartVisibility}"
+            <StackPanel x:Name="ModStart" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding StartVisibility}"
                         VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Rectangle Width="{Binding SepWidth}" Height="{Binding SepHeight}" Fill="#30FFFFFF" Margin="8" />
                 <Button x:Name="StartButton" Style="{StaticResource GlassButton}" Width="40" Height="40" Margin="2" Click="Start_Click" ToolTip="Start">
                     <Canvas Width="18" Height="18">
                         <Rectangle Canvas.Left="0" Canvas.Top="0" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />

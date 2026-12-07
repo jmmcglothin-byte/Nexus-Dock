@@ -24,6 +24,29 @@ namespace NexusDock.Models
         public List<string> TriggerApps { get; set; } = new List<string>(); // exe file names, e.g. "chrome.exe"
     }
 
+    /// <summary>A dock panel: the main dock or a floating one, holding modules in order.</summary>
+    public class PanelLayout
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public bool IsMain { get; set; }
+        public bool Vertical { get; set; }
+        public double X { get; set; } = 200;   // floating panels only, in screen units (DIPs)
+        public double Y { get; set; } = 200;
+        public List<string> Modules { get; set; } = new List<string>();
+    }
+
+    public static class ModuleIds
+    {
+        public const string Gauges = "gauges", Tabs = "tabs", Apps = "apps", Media = "media", Running = "running",
+            Connections = "connections", Downloads = "downloads", Tools = "tools", Start = "start";
+        public static readonly string[] All = { Gauges, Tabs, Apps, Media, Running, Connections, Downloads, Tools, Start };
+        public static string Title(string id) => id switch
+        {
+            Gauges => "Gauges", Tabs => "List tabs", Apps => "Apps", Media => "Media", Running => "Running apps",
+            Connections => "Connections", Downloads => "Downloads", Tools => "Tools", Start => "Start", _ => id
+        };
+    }
+
     public class Settings
     {
         public const string TopListId = "top";
@@ -52,6 +75,8 @@ namespace NexusDock.Models
         public bool ShowPower { get; set; } = false;
         public bool ShowStart { get; set; } = true;
         public bool ContextAware { get; set; } = true;
+        public List<PanelLayout> Panels { get; set; } = new List<PanelLayout>();
+        public List<string> HiddenModules { get; set; } = new List<string>();
         public bool ShowDownloads { get; set; } = true;
         public bool DownloadPulse { get; set; } = true;
         public DateTime DownloadsSeen { get; set; } = DateTime.Now;

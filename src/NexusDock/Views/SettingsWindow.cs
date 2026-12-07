@@ -85,6 +85,37 @@ namespace NexusDock.Views
 
         private void Build()
         {
+            // ---------- Layout ----------
+            Section("Layout");
+            Hint("Every area of the dock is a module. In edit mode, drag a module to reorder it, drop it on the desktop to give it its own floating panel, or drop it onto another panel to combine them.");
+            var layoutButtons = new WrapPanel();
+            var edit = Ui.Button("Edit layout");
+            edit.Click += (s, e) => { _dock.SetEditMode(true); };
+            var resetLayout = Ui.Button("Reset layout");
+            resetLayout.Click += (s, e) =>
+            {
+                if (MessageBox.Show(this, "Put every module back in the main dock in its original order?", "Nexus Dock", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                { _dock.ResetLayout(); Rebuild(); }
+            };
+            layoutButtons.Children.Add(edit);
+            layoutButtons.Children.Add(resetLayout);
+            _root.Children.Add(layoutButtons);
+            if (S.HiddenModules.Count > 0)
+            {
+                Hint("Hidden modules:");
+                var hidden = new WrapPanel();
+                foreach (var m in S.HiddenModules.ToList())
+                {
+                    var id = m;
+                    var b = Ui.Button("Show " + ModuleIds.Title(id));
+                    b.Click += (s, e) => { _dock.ShowModule(id); Rebuild(); };
+                    hidden.Children.Add(b);
+                }
+                _root.Children.Add(hidden);
+            }
+            int floating = S.Panels.Count(p => !p.IsMain);
+            if (floating > 0) Hint($"{floating} floating panel(s). In edit mode, use a panel's grip to move it, flip it, or send its modules back.");
+
             // ---------- Appearance ----------
             Section("Appearance");
             ColorRow("Primary color", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });

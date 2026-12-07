@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using NexusDock.Models;
 
@@ -50,6 +51,26 @@ namespace NexusDock.Services
             return Normalize(s);
         }
 
+        /// <summary>Makes sure there's one main panel and every module appears exactly once (placed or hidden).</summary>
+        public static void NormalizeLayout(Settings s)
+        {
+            foreach (var p in s.Panels) p.Modules ??= new System.Collections.Generic.List<string>();
+            var main = s.Panels.Find(p => p.IsMain);
+            if (main == null)
+            {
+                main = new PanelLayout { IsMain = true };
+                s.Panels.Insert(0, main);
+            }
+            s.Panels.RemoveAll(p => p.IsMain && p != main);
+            var seen = new System.Collections.Generic.HashSet<string>();
+            foreach (var p in s.Panels)
+                p.Modules = p.Modules.Where(m => ModuleIds.All.Contains(m) && seen.Add(m)).ToList();
+            s.HiddenModules = s.HiddenModules.Where(m => ModuleIds.All.Contains(m) && seen.Add(m)).ToList();
+            foreach (var m in ModuleIds.All)
+                if (!seen.Contains(m)) main.Modules.Add(m);
+            s.Panels.RemoveAll(p => !p.IsMain && p.Modules.Count == 0);
+        }
+
         private static Settings Normalize(Settings s)
         {
             s.Lists ??= new System.Collections.Generic.List<AppList>();
@@ -61,6 +82,9 @@ namespace NexusDock.Services
                 l.Apps ??= new System.Collections.Generic.List<AppEntry>();
                 l.TriggerApps ??= new System.Collections.Generic.List<string>();
             }
+            s.Panels ??= new System.Collections.Generic.List<PanelLayout>();
+            s.HiddenModules ??= new System.Collections.Generic.List<string>();
+            NormalizeLayout(s);
             s.Tint = Math.Clamp(s.Tint, 0.05, 0.85);
             s.IconSize = Math.Clamp(s.IconSize, 32, 64);
             if (s.ActiveList != Settings.TopListId && !s.Lists.Exists(l => l.Id == s.ActiveList))

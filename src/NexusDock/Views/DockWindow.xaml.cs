@@ -73,9 +73,10 @@ namespace NexusDock.Views
             S = settings;
             InitializeComponent();
             DataContext = VM;
+            InitModules();
 
             SourceInitialized += OnSourceInitialized;
-            Loaded += (s, e) => Reposition();
+            Loaded += (s, e) => { Reposition(); ApplyModuleLayout(); };
             SizeChanged += (s, e) => Reposition();
             DragOver += Window_DragOver;
             Drop += Window_Drop;
@@ -94,21 +95,22 @@ namespace NexusDock.Views
             _runningTimer.Tick += async (s, e) =>
             {
                 await RefreshRunningAsync();
+                UpdateSeparators();
                 if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
             };
             _profileTimer.Tick += (s, e) => CheckProfiles();
             // Lighting runs on the display's own frame clock (capped near 60 fps) so motion is smooth.
             System.Windows.Media.CompositionTarget.Rendering += (s, e) =>
             {
-                if (!IsVisible) return;
+                if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return;
                 long now = _neonClock.ElapsedMilliseconds;
                 if (now - _lastLightFrame < 15) return;
                 _lastLightFrame = now;
                 RenderLights();
             };
 
-            _game = new GameModeService(() => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero });
-            _context = new ContextWatcher(() => S, () => new[] { _hwnd, _overlay?.Handle ?? IntPtr.Zero, _settingsWindow != null ? new WindowInteropHelper(_settingsWindow).Handle : IntPtr.Zero });
+            _game = new GameModeService(() => OwnWindows());
+            _context = new ContextWatcher(() => S, () => OwnWindows());
             _context.ListWanted += OnContextList;
             _downloads.Changed += () => Dispatcher.BeginInvoke(new Action(UpdateDownloadsBadge));
             _downloads.Finished += path => Dispatcher.BeginInvoke(new Action(() =>
@@ -121,6 +123,7 @@ namespace NexusDock.Views
             _game.Exited += OnGameExited;
 
             SetupTray();
+            _modulesReady = true;
             ApplySettings();
             RebuildTabs();
             RebuildApps();
@@ -185,9 +188,14 @@ namespace NexusDock.Views
 
         public void ToggleDock()
         {
-            _hiddenByUser = IsVisible;
-            if (IsVisible) Hide();
-            else if (!_game.Active) { Show(); Reposition(); }
+            bool anyVisible = IsVisible || FloatingPanels.Any(f => f.IsVisible);
+            _hiddenByUser = anyVisible;
+            if (anyVisible) { Hide(); SetFloatsVisible(false); }
+            else if (!_game.Active)
+            {
+                if (S.Panels.First(p => p.IsMain).Modules.Count > 0) { Show(); Reposition(); }
+                SetFloatsVisible(true);
+            }
         }
 
         private void Reposition()
@@ -228,6 +236,16 @@ namespace NexusDock.Views
         }
 
         private double _fitScale = 1.0;
+        private bool _modulesReady;
+
+        private IntPtr[] OwnWindows()
+        {
+            var list = new List<IntPtr> { _hwnd, _overlay?.Handle ?? IntPtr.Zero };
+            if (_settingsWindow != null) list.Add(new WindowInteropHelper(_settingsWindow).Handle);
+            if (_editBanner != null) list.Add(new WindowInteropHelper(_editBanner).Handle);
+            foreach (var f in _floats.Values) list.Add(f.Handle);
+            return list.ToArray();
+        }
         private bool _scaleDirty = true;
 
         private PlacementMode PopupPlacement()
@@ -254,6 +272,7 @@ namespace NexusDock.Views
         public void ApplySettings()
         {
             VM.PanelOrientation = S.Vertical ? Orientation.Vertical : Orientation.Horizontal;
+            NexusDock.Controls.DockLayout.SetOrientation(this, VM.PanelOrientation);
             VM.IconSize = S.IconSize;
             VM.ShowMedia = S.ShowMedia;
             VM.ShowAudio = S.ShowAudio;
@@ -285,10 +304,12 @@ namespace NexusDock.Views
             NeonGlow.Opacity = glow * 0.9;
             NeonGlow.Visibility = glow <= 0.01 || NeonCore.Visibility != Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
             NeonBlur.Radius = 2 + glow * 6;
+            if (_modulesReady) ApplyNeonToFloats();
             _lightsWereStreaming = true;
             RenderLights();
 
             StartupService.SetStartWithWindows(S.StartWithWindows);
+            if (_modulesReady) ApplyModuleLayout();
             Dispatcher.BeginInvoke(new Action(Reposition), DispatcherPriority.Loaded);
         }
 
@@ -1459,6 +1480,7 @@ namespace NexusDock.Views
         private void OnGameEntered()
         {
             Hide();
+            SetFloatsVisible(false);
             if (S.GameOverlay)
             {
                 _overlay ??= new MiniOverlay();
@@ -1471,7 +1493,11 @@ namespace NexusDock.Views
         private void OnGameExited()
         {
             _overlay?.Hide();
-            if (!_hiddenByUser) { Show(); Reposition(); }
+            if (!_hiddenByUser)
+            {
+                if (S.Panels.First(p => p.IsMain).Modules.Count > 0) { Show(); Reposition(); }
+                SetFloatsVisible(true);
+            }
             if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
                 RestoreEffect();
         }
@@ -1613,6 +1639,12 @@ namespace NexusDock.Views
             }
             NeonCore.SetColors(stops);
             NeonGlow.SetColors(stops);
+            foreach (var fp in FloatingPanels)
+            {
+                if (!fp.IsVisible) continue;
+                fp.NeonCore.SetColors(stops);
+                fp.NeonGlow.SetColors(stops);
+            }
         }
 
         // =====================================================================
@@ -1622,12 +1654,12 @@ namespace NexusDock.Views
         private Popup NewPopup(FrameworkElement target) => new Popup
         {
             PlacementTarget = target,
-            Placement = PopupPlacement(),
+            Placement = PopupPlacement(target),
             AllowsTransparency = true,
             StaysOpen = false,
             PopupAnimation = PopupAnimation.Fade,
-            VerticalOffset = PopupPlacement() == PlacementMode.Top ? -6 : PopupPlacement() == PlacementMode.Bottom ? 6 : 0,
-            HorizontalOffset = PopupPlacement() == PlacementMode.Right ? 6 : PopupPlacement() == PlacementMode.Left ? -6 : 0
+            VerticalOffset = PopupPlacement(target) == PlacementMode.Top ? -6 : PopupPlacement(target) == PlacementMode.Bottom ? 6 : 0,
+            HorizontalOffset = PopupPlacement(target) == PlacementMode.Right ? 6 : PopupPlacement(target) == PlacementMode.Left ? -6 : 0
         };
 
         private static Border PopupChrome(UIElement content)
@@ -1685,6 +1717,7 @@ namespace NexusDock.Views
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(OpenSettings));
+            menu.Items.Add("Edit layout (move, detach, combine modules)", null, (s, e) => Dispatcher.Invoke(() => SetEditMode(true)));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
             _tray.ContextMenuStrip = menu;
@@ -1706,6 +1739,8 @@ namespace NexusDock.Views
             try { _sensors.Dispose(); } catch { }
             try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
             try { _overlay?.Close(); } catch { }
+            try { foreach (var f in _floats.Values.ToList()) f.Close(); } catch { }
+            try { _editBanner?.Close(); } catch { }
             try { if (_hwnd != IntPtr.Zero) { Native.UnregisterHotKey(_hwnd, 1); Native.UnregisterHotKey(_hwnd, 2); } } catch { }
         }
 
