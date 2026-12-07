@@ -234,11 +234,27 @@ namespace NexusDock.Views
             _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
             _game.SetEnabled(S.GameModeEnabled);
 
-            if (S.SignalRgbEnabled) { _srgb.Start(); _lightTimer.Start(); }
+            if (S.SignalRgbEnabled) { _srgb.Start(); _lightTimer.Start(); EnsurePlugin(); }
             else { _srgb.Stop(); _lightTimer.Stop(); _lightsWereStreaming = true; RenderLights(); }
 
             StartupService.SetStartWithWindows(S.StartWithWindows);
             Dispatcher.BeginInvoke(new Action(() => { Reposition(); LayoutEdgeDots(); }), DispatcherPriority.Loaded);
+        }
+
+        private bool _pluginChecked;
+
+        /// <summary>Installs or updates the SignalRGB plugin automatically while SignalRGB control is on.</summary>
+        private void EnsurePlugin()
+        {
+            if (_pluginChecked) return;
+            _pluginChecked = true;
+            var result = SignalRgbService.EnsurePluginCurrent(out string error);
+            if (result == PluginInstallResult.Installed)
+                Notify("SignalRGB plugin installed. Restart SignalRGB, then find \"Nexus Dock\" under Devices.");
+            else if (result == PluginInstallResult.Updated)
+                Notify("SignalRGB plugin updated. Restart SignalRGB to load the new version.");
+            else if (result == PluginInstallResult.Failed)
+                Notify("Couldn't install the SignalRGB plugin: " + error, warning: true);
         }
 
         private void ApplyColors()
@@ -394,7 +410,12 @@ namespace NexusDock.Views
 
         private void Bounce(FrameworkElement slot)
         {
-            if (!(slot.RenderTransform is TranslateTransform tt)) return;
+            // Transforms declared in a DataTemplate are frozen and shared, so give each slot its own.
+            if (!(slot.RenderTransform is TranslateTransform tt) || tt.IsFrozen)
+            {
+                tt = new TranslateTransform();
+                slot.RenderTransform = tt;
+            }
             double up = S.Vertical ? 0 : (S.HorizontalEdge == "Top" ? 8 : -8);
             double side = !S.Vertical ? 0 : (S.VerticalEdge == "Right" ? -8 : 8);
             var dp = S.Vertical ? TranslateTransform.XProperty : TranslateTransform.YProperty;

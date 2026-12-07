@@ -12,6 +12,8 @@ using System.Windows.Media;
 
 namespace NexusDock.Services
 {
+    public enum PluginInstallResult { UpToDate, Installed, Updated, Failed }
+
     /// <summary>
     /// Two-way SignalRGB integration:
     ///  1) The bundled plugin (Plugin/NexusDock.js) makes SignalRGB treat the dock as a lighting device and
@@ -95,6 +97,35 @@ namespace NexusDock.Services
         }
 
         // ---------- plugin install ----------
+
+        /// <summary>Installs the plugin if it's missing, or replaces it if this build carries a different version.</summary>
+        public static PluginInstallResult EnsurePluginCurrent(out string error)
+        {
+            error = null;
+            try
+            {
+                byte[] bundled;
+                using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("NexusDock.Plugin.js"))
+                {
+                    if (res == null) { error = "Plugin file is missing from this build."; return PluginInstallResult.Failed; }
+                    using var ms = new MemoryStream();
+                    res.CopyTo(ms);
+                    bundled = ms.ToArray();
+                }
+                bool existed = File.Exists(PluginPath);
+                if (existed && File.ReadAllBytes(PluginPath).AsSpan().SequenceEqual(bundled)) return PluginInstallResult.UpToDate;
+                Directory.CreateDirectory(PluginFolder);
+                File.WriteAllBytes(PluginPath, bundled);
+                Log.Info((existed ? "Updated" : "Installed") + " SignalRGB plugin at " + PluginPath);
+                return existed ? PluginInstallResult.Updated : PluginInstallResult.Installed;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                Log.Error("Plugin install", ex);
+                return PluginInstallResult.Failed;
+            }
+        }
 
         public static bool InstallPlugin(out string error)
         {

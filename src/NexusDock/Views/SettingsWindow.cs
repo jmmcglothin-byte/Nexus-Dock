@@ -149,7 +149,8 @@ namespace NexusDock.Views
 
             // ---------- SignalRGB ----------
             Section("SignalRGB");
-            Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); });
+            Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); },
+                "Turning this on installs the Nexus Dock plugin automatically. Restart SignalRGB afterwards, then find \"Nexus Dock\" under Devices.");
             _srgbStatus = Hint("");
             RefreshStatus();
             if (S.SignalRgbEnabled)
