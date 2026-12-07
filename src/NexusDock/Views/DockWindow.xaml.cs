@@ -249,9 +249,9 @@ namespace NexusDock.Views
             if (_pluginChecked) return;
             _pluginChecked = true;
             SignalRgbService.RemoveLegacyPluginCopy();
-            if (!S.SignalRgbAddonOffered)
+            if (!S.SignalRgbLightsAddonOffered)
             {
-                S.SignalRgbAddonOffered = true;
+                S.SignalRgbLightsAddonOffered = true;
                 SaveSettings();
                 if (SignalRgbService.OpenAddonInstall())
                     Notify("SignalRGB is opening to add Nexus Dock. Approve the add-on there, then find \"Nexus Dock\" under Devices.");

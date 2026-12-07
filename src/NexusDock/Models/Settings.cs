@@ -55,7 +55,7 @@ namespace NexusDock.Models
 
         // SignalRGB
         public bool SignalRgbEnabled { get; set; } = false;
-        public bool SignalRgbAddonOffered { get; set; } = false;
+        public bool SignalRgbLightsAddonOffered { get; set; } = false;
         public bool ZoneEdge { get; set; } = true;
         public bool ZoneUnderglow { get; set; } = true;
         public bool ZoneRings { get; set; } = false;
