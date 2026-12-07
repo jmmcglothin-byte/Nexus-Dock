@@ -507,12 +507,12 @@ namespace NexusDock.Views
             trig.Children.Add(new TextBlock { Text = "Also switch here for:", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
             foreach (var t in list.TriggerApps.ToList())
             {
-                var name = t;
-                var chip = Ui.Button(System.IO.Path.GetFileNameWithoutExtension(name) + "  \u2715");
+                var trigger = t;
+                var chip = Ui.Button(System.IO.Path.GetFileNameWithoutExtension(trigger) + "  \u2715");
                 chip.Padding = new Thickness(8, 2, 8, 2);
                 chip.Margin = new Thickness(0, 2, 4, 2);
-                chip.ToolTip = "Remove " + name;
-                chip.Click += (s, e) => { list.TriggerApps.Remove(name); _dock.SaveSettings(); Rebuild(); };
+                chip.ToolTip = "Remove " + trigger;
+                chip.Click += (s, e) => { list.TriggerApps.Remove(trigger); _dock.SaveSettings(); Rebuild(); };
                 trig.Children.Add(chip);
             }
             var addTrig = Ui.Button("+ App…");
