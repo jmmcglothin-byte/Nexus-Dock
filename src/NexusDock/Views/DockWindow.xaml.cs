@@ -885,6 +885,116 @@ namespace NexusDock.Views
         public bool SignalRgbStreaming => _srgb.IsStreaming;
 
         // =====================================================================
+        // All installed apps
+        // =====================================================================
+
+        private List<InstalledApp> _allApps;
+        private bool _allAppsLoading;
+
+        private async void AllApps_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(AllAppsButton);
+            popup.StaysOpen = false;
+            var root = new StackPanel { Width = 340 };
+            var search = new TextBox
+            {
+                Margin = new Thickness(4, 2, 4, 8), Padding = new Thickness(8, 5, 8, 5), FontSize = 13,
+                Background = new SolidColorBrush(Color.FromArgb(60, 0, 0, 0)), Foreground = Brushes.White,
+                CaretBrush = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255))
+            };
+            var hint = new TextBlock { Text = "Type to search", Opacity = 0.45, Margin = new Thickness(14, 7, 0, 0), IsHitTestVisible = false, FontSize = 13 };
+            var searchGrid = new Grid();
+            searchGrid.Children.Add(search);
+            searchGrid.Children.Add(hint);
+            root.Children.Add(searchGrid);
+            var list = new StackPanel();
+            root.Children.Add(new ScrollViewer { Content = list, MaxHeight = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            popup.Child = PopupChrome(root);
+            popup.IsOpen = true;
+            popup.Opened += (s, a) => search.Focus();
+            Activate();
+            search.Focus();
+
+            void Fill()
+            {
+                list.Children.Clear();
+                if (_allApps == null) { list.Children.Add(new TextBlock { Text = "Loading your apps…", Opacity = 0.6, Margin = new Thickness(8) }); return; }
+                string q = search.Text.Trim();
+                hint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                var matches = q.Length == 0 ? _allApps : _allApps.Where(a => a.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+                if (matches.Count == 0) { list.Children.Add(new TextBlock { Text = "No apps match", Opacity = 0.6, Margin = new Thickness(8) }); return; }
+                foreach (var app in matches)
+                {
+                    var a = app;
+                    var row = new StackPanel { Orientation = Orientation.Horizontal };
+                    row.Children.Add(new Image { Source = a.Icon, Width = 22, Height = 22, Margin = new Thickness(0, 0, 10, 0) });
+                    row.Children.Add(new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 270 });
+                    var b = new Button { Content = row, Style = (Style)FindResource("GlassButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 5, 8, 5) };
+                    b.Click += (s2, a2) => { popup.IsOpen = false; AllAppsService.Launch(a); if (!a.IsStoreApp) CountLaunch(a.Path); };
+                    b.MouseRightButtonUp += (s2, a2) => { a2.Handled = true; ShowInstalledAppMenu(b, a, popup); };
+                    list.Children.Add(b);
+                }
+            }
+
+            search.TextChanged += (s, a) => Fill();
+            search.KeyDown += (s, a) =>
+            {
+                if (a.Key == Key.Enter && list.Children.OfType<Button>().FirstOrDefault() is Button first)
+                    first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else if (a.Key == Key.Escape) popup.IsOpen = false;
+            };
+            Fill();
+
+            if (_allApps == null || !_allAppsLoading)
+            {
+                _allAppsLoading = true;
+                try
+                {
+                    var fresh = await Task.Run(() => AllAppsService.LoadAsync());
+                    _allApps = fresh;
+                    if (popup.IsOpen) Fill();
+                }
+                catch (Exception ex) { Log.Error("All apps", ex); }
+                finally { _allAppsLoading = false; }
+            }
+        }
+
+        private void ShowInstalledAppMenu(FrameworkElement target, InstalledApp app, Popup parent)
+        {
+            var popup = NewPopup(target);
+            popup.Placement = PlacementMode.Right;
+            var stack = new StackPanel { MinWidth = 200 };
+            stack.Children.Add(new TextBlock { Text = app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
+            void Item(string glyph, string text, Action act, bool danger = false, double indent = 0)
+            {
+                var b = MenuButton(glyph, text, danger, indent);
+                b.Click += (s, e) => { popup.IsOpen = false; parent.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+            Item("\uE768", "Open", () => { AllAppsService.Launch(app); if (!app.IsStoreApp) CountLaunch(app.Path); });
+            if (!app.IsStoreApp)
+            {
+                stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
+                foreach (var list in S.Lists)
+                {
+                    var l = list;
+                    Item(l.Glyph, l.Name, () => { AddToList(l, app.Path); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
+                }
+                Item("\uE838", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
+                var info = UninstallService.Find(app.Path);
+                if (info != null)
+                    Item("\uE74D", "Uninstall…", () => ConfirmUninstall(new AppItemVM(new AppEntry { Path = app.Path, Name = app.Name }, AppCatalog.ResolveTarget(app.Path)), info), danger: true);
+            }
+            else
+            {
+                Item("\uE74D", "Uninstall…", () => ConfirmUninstall(new AppItemVM(new AppEntry { Path = "", Name = app.Name }, ""),
+                    new UninstallInfo { DisplayName = app.Name, Publisher = "Microsoft Store app", SizeText = "Store app", PackageFullName = app.PackageFullName }), danger: true);
+            }
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        // =====================================================================
         // Wi-Fi, Ethernet, Bluetooth
         // =====================================================================
 
