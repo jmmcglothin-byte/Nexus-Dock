@@ -4,8 +4,6 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- The dock runs as a normal app so drag-and-drop from Explorer works.
-             Temperatures come from a separate elevated sensor helper (same exe, --sensors). -->
         <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
