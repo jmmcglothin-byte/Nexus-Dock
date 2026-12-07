@@ -68,6 +68,8 @@ namespace NexusDock.Views
             Host.SetBinding(StackPanel.OrientationProperty, new Binding { Path = new PropertyPath(DockLayout.OrientationProperty), RelativeSource = RelativeSource.Self });
             _outer.Children.Add(Host);
             root.Children.Add(_outer);
+            _corner = BuildCorner();
+            root.Children.Add(_corner);
             Content = root;
             ApplyOrientation();
 
@@ -140,7 +142,13 @@ namespace NexusDock.Views
             rotate.Click += (s, e) => { Layout.Vertical = !Layout.Vertical; ApplyOrientation(); _dock.LayoutChanged(); };
             var dissolve = Btn("", "Send these modules back to the main dock");
             dissolve.Click += (s, e) => _dock.DissolvePanel(Layout.Id);
+            var smaller = Btn("\uE738", "Make this panel smaller");
+            smaller.Click += (s, e) => Resize(-0.1);
+            var bigger = Btn("\uE710", "Make this panel bigger");
+            bigger.Click += (s, e) => Resize(+0.1);
             grip.Children.Add(move);
+            grip.Children.Add(smaller);
+            grip.Children.Add(bigger);
             grip.Children.Add(rotate);
             grip.Children.Add(dissolve);
             return grip;
@@ -148,7 +156,56 @@ namespace NexusDock.Views
 
         public bool EditMode
         {
-            set => _grip.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            set
+            {
+                _grip.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                _corner.Visibility = _grip.Visibility;
+            }
+        }
+
+        private void Resize(double delta)
+        {
+            Layout.Scale = Math.Clamp(Math.Round(((Layout.Scale <= 0 ? 1 : Layout.Scale) + delta) * 20) / 20, 0.5, 2.0);
+            ApplyScale(Layout.Scale);
+            _dock.SaveSettings();
+        }
+
+        // Drag the bottom-right corner to scale the panel smoothly.
+        private System.Windows.Controls.Primitives.Thumb _corner;
+        private System.Windows.Controls.Primitives.Thumb BuildCorner()
+        {
+            var t = new System.Windows.Controls.Primitives.Thumb
+            {
+                Width = 14, Height = 14, Cursor = Cursors.SizeNWSE, Visibility = Visibility.Collapsed,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 2, 2),
+                ToolTip = "Drag to resize this panel"
+            };
+            var tpl = new ControlTemplate(typeof(System.Windows.Controls.Primitives.Thumb));
+            var f = new FrameworkElementFactory(typeof(Border));
+            f.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(255, 214, 10)));
+            f.SetValue(Border.CornerRadiusProperty, new CornerRadius(3, 0, 6, 0));
+            tpl.VisualTree = f;
+            t.Template = tpl;
+            // Uses the real cursor movement (the handle itself moves as the panel grows).
+            double start = 1, baseSize = 200;
+            Native.POINT origin = default;
+            t.DragStarted += (s, e) =>
+            {
+                start = Layout.Scale <= 0 ? 1 : Layout.Scale;
+                baseSize = Math.Max(120, Math.Max(ActualWidth, ActualHeight) / start);
+                Native.GetCursorPos(out origin);
+            };
+            t.DragDelta += (s, e) =>
+            {
+                Native.GetCursorPos(out var now);
+                double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                double moved = ((now.X - origin.X) + (now.Y - origin.Y)) / dpi;
+                double next = Math.Clamp(start + moved / baseSize, 0.5, 2.0);
+                Layout.Scale = next;
+                ApplyScale(next);
+            };
+            t.DragCompleted += (s, e) => _dock.SaveSettings();
+            return t;
         }
     }
 }

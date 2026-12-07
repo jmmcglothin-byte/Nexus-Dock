@@ -32,6 +32,7 @@ namespace NexusDock.Models
         public bool Vertical { get; set; }
         public double X { get; set; } = 200;   // floating panels only, in screen units (DIPs)
         public double Y { get; set; } = 200;
+        public double Scale { get; set; } = 1.0;   // floating panels have their own size, 0.5 .. 2
         public List<string> Modules { get; set; } = new List<string>();
     }
 

@@ -83,7 +83,7 @@ namespace NexusDock.Views
                 panel.SetLayout(layout);
                 panel.Host.Children.Clear();
                 foreach (var id in layout.Modules) panel.Host.Children.Add(_frames[id]);
-                panel.ApplyScale(Math.Clamp(S.DockScale, 0.7, 1.5));
+                panel.ApplyScale(Math.Clamp(layout.Scale <= 0 ? 1 : layout.Scale, 0.5, 2.0));
                 panel.EditMode = _editMode;
                 if (!_game.Active && !_hiddenByUser && !panel.IsVisible && IsLoaded) panel.Show();
                 var pl = panel;
@@ -123,6 +123,32 @@ namespace NexusDock.Views
         {
             S.Panels.Clear();
             S.HiddenModules.Clear();
+            LayoutChanged();
+        }
+
+        public void DetachModule(string id)
+        {
+            var host = Window.GetWindow(_frames[id]);
+            Point at = new Point(SystemParameters.WorkArea.Left + 80, SystemParameters.WorkArea.Top + 80);
+            try
+            {
+                var pt = _frames[id].PointToScreen(new Point(0, -90));
+                at = PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice.Transform(pt);
+            }
+            catch { }
+            MoveModule(id, null, 0, at);
+        }
+
+        public void ReturnModule(string id)
+        {
+            var main = S.Panels.First(p => p.IsMain);
+            MoveModule(id, main, main.Modules.Count, default);
+        }
+
+        public void HideModule(string id)
+        {
+            foreach (var p in S.Panels) p.Modules.Remove(id);
+            if (!S.HiddenModules.Contains(id)) S.HiddenModules.Add(id);
             LayoutChanged();
         }
 
