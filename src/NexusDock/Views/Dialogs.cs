@@ -169,4 +169,109 @@ namespace NexusDock.Views
             Top = corner.StartsWith("Bottom") ? h - ActualHeight - m : m;
         }
     }
+
+    /// <summary>Pick one or more installed apps (desktop and Microsoft Store), with search.</summary>
+    public class AppPickerWindow : Window
+    {
+        public System.Collections.Generic.List<NexusDock.Services.InstalledApp> Picked { get; } = new System.Collections.Generic.List<NexusDock.Services.InstalledApp>();
+
+        public AppPickerWindow(string listName)
+        {
+            Title = "Add apps to " + listName;
+            Width = 420; Height = 560;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = Ui.Panel; Foreground = Ui.Text; FontFamily = Ui.Font;
+            ShowInTaskbar = false; Topmost = true;
+            SourceInitialized += (s, e) => Ui.Glass(this, false);
+
+            var root = new DockPanel { Margin = new Thickness(16) };
+            var search = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(8, 5, 8, 5), Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), Foreground = Ui.Text, BorderBrush = Ui.Line, CaretBrush = Ui.Text };
+            var hint = new TextBlock { Text = "Loading your apps…", Foreground = Ui.Dim, Margin = new Thickness(2, 0, 0, 8) };
+            var list = new ListBox { SelectionMode = SelectionMode.Extended, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text };
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+            var cancel = Ui.Button("Cancel"); cancel.IsCancel = true;
+            var add = Ui.Button("Add"); add.IsDefault = true; add.IsEnabled = false;
+            buttons.Children.Add(cancel); buttons.Children.Add(add);
+
+            DockPanel.SetDock(search, Dock.Top); DockPanel.SetDock(hint, Dock.Top); DockPanel.SetDock(buttons, Dock.Bottom);
+            root.Children.Add(search); root.Children.Add(hint); root.Children.Add(buttons); root.Children.Add(list);
+            Content = root;
+
+            System.Collections.Generic.List<NexusDock.Services.InstalledApp> all = new System.Collections.Generic.List<NexusDock.Services.InstalledApp>();
+            void Fill()
+            {
+                string q = search.Text.Trim();
+                list.Items.Clear();
+                foreach (var a in all)
+                {
+                    if (q.Length > 0 && a.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 3, 2, 3) };
+                    row.Children.Add(new Image { Source = a.Icon, Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) });
+                    row.Children.Add(new TextBlock { Text = a.Name + (a.IsStoreApp ? "   (Store app)" : ""), VerticalAlignment = VerticalAlignment.Center });
+                    list.Items.Add(new ListBoxItem { Content = row, Tag = a, Foreground = Ui.Text });
+                }
+            }
+            search.TextChanged += (s, e) => Fill();
+            list.SelectionChanged += (s, e) => add.IsEnabled = list.SelectedItems.Count > 0;
+            void Done()
+            {
+                foreach (ListBoxItem i in list.SelectedItems) Picked.Add((NexusDock.Services.InstalledApp)i.Tag);
+                if (Picked.Count > 0) DialogResult = true;
+            }
+            add.Click += (s, e) => Done();
+            list.MouseDoubleClick += (s, e) => Done();
+            cancel.Click += (s, e) => DialogResult = false;
+
+            Loaded += async (s, e) =>
+            {
+                search.Focus();
+                try { all = await System.Threading.Tasks.Task.Run(() => NexusDock.Services.AllAppsService.LoadAsync()); }
+                catch (Exception ex) { NexusDock.Services.Log.Error("App picker", ex); }
+                hint.Text = all.Count + " apps · Ctrl-click to pick several · type to search";
+                Fill();
+            };
+        }
+    }
+
+    /// <summary>Asks for a website address (and an optional name) to pin.</summary>
+    public class WebsiteDialog : Window
+    {
+        public string Url { get; private set; }
+        public string SiteName { get; private set; }
+
+        public WebsiteDialog()
+        {
+            Title = "Add a website";
+            Width = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = Ui.Panel; Foreground = Ui.Text; FontFamily = Ui.Font;
+            ShowInTaskbar = false; Topmost = true;
+            SourceInitialized += (s, e) => Ui.Glass(this, false);
+
+            TextBox Box() => new TextBox { Margin = new Thickness(0, 4, 0, 12), Padding = new Thickness(8, 5, 8, 5), Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), Foreground = Ui.Text, BorderBrush = Ui.Line, CaretBrush = Ui.Text };
+            var root = new StackPanel { Margin = new Thickness(20) };
+            root.Children.Add(new TextBlock { Text = "Address", Foreground = Ui.Dim });
+            var url = Box(); root.Children.Add(url);
+            root.Children.Add(new TextBlock { Text = "Name (optional)", Foreground = Ui.Dim });
+            var name = Box(); root.Children.Add(name);
+            var error = new TextBlock { Foreground = Ui.Danger, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+            root.Children.Add(error);
+            root.Children.Add(new TextBlock { Text = "Opens in your default browser. Tip: you can also drag a link or the address bar onto the dock.", Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = Ui.Button("Cancel"); cancel.IsCancel = true; cancel.Click += (s, e) => DialogResult = false;
+            var ok = Ui.Button("Add"); ok.IsDefault = true;
+            ok.Click += (s, e) =>
+            {
+                Url = NexusDock.Services.Targets.NormalizeUrl(url.Text);
+                if (Url == null) { error.Text = "That doesn't look like a web address. Try something like claude.ai"; error.Visibility = Visibility.Visible; return; }
+                SiteName = string.IsNullOrWhiteSpace(name.Text) ? NexusDock.Services.Targets.WebName(Url) : name.Text.Trim();
+                DialogResult = true;
+            };
+            buttons.Children.Add(cancel); buttons.Children.Add(ok);
+            root.Children.Add(buttons);
+            Content = root;
+            Loaded += (s, e) => url.Focus();
+        }
+    }
 }

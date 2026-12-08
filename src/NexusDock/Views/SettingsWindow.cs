@@ -758,7 +758,9 @@ namespace NexusDock.Views
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var img = new Image { Width = 20, Height = 20, Source = AppCatalog.GetIcon(a.Path), Margin = new Thickness(0, 0, 8, 0) };
+                var img = new Image { Width = 20, Height = 20, Margin = new Thickness(0, 0, 8, 0) };
+                System.Threading.Tasks.Task.Run(() => AppCatalog.GetIcon(a.Path)).ContinueWith(t => img.Source = t.Result,
+                    System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
                 var label = new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = a.Path };
                 var rm = Ui.Button("");
                 rm.FontFamily = Ui.Glyphs;
@@ -770,8 +772,36 @@ namespace NexusDock.Views
                 row.Children.Add(img); row.Children.Add(label); row.Children.Add(rm);
                 stack.Children.Add(row);
             }
-            var addApp = Ui.Button("+ Add app…");
-            addApp.HorizontalAlignment = HorizontalAlignment.Left;
+            var addRow = new WrapPanel();
+            var addInstalled = Ui.Button("+ Installed app…");
+            addInstalled.Padding = new Thickness(10, 3, 10, 3);
+            addInstalled.ToolTip = "Pick from everything in your Start menu, including Microsoft Store apps like Claude";
+            addInstalled.Click += (s, e) =>
+            {
+                var dlg = new AppPickerWindow(list.Name) { Owner = this };
+                if (dlg.ShowDialog() != true) return;
+                foreach (var p in dlg.Picked)
+                {
+                    string path = p.IsStoreApp ? Targets.StorePath(p.StoreAppId) : p.Path;
+                    if (!list.Apps.Any(x => x.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                        list.Apps.Add(new AppEntry { Path = path, Name = p.Name });
+                }
+                Changed(true);
+                Rebuild();
+            };
+            var addSite = Ui.Button("+ Website…");
+            addSite.Padding = new Thickness(10, 3, 10, 3);
+            addSite.Click += (s, e) =>
+            {
+                var dlg = new WebsiteDialog { Owner = this };
+                if (dlg.ShowDialog() != true) return;
+                if (!list.Apps.Any(x => x.Path.Equals(dlg.Url, StringComparison.OrdinalIgnoreCase)))
+                    list.Apps.Add(new AppEntry { Path = dlg.Url, Name = dlg.SiteName });
+                Changed(true);
+                Rebuild();
+            };
+            var addApp = Ui.Button("+ File…");
+            addApp.ToolTip = "Browse for an .exe, shortcut or script";
             addApp.Padding = new Thickness(10, 3, 10, 3);
             addApp.Click += (s, e) =>
             {
@@ -783,7 +813,10 @@ namespace NexusDock.Views
                 Changed(true);
                 Rebuild();
             };
-            stack.Children.Add(addApp);
+            addRow.Children.Add(addInstalled);
+            addRow.Children.Add(addSite);
+            addRow.Children.Add(addApp);
+            stack.Children.Add(addRow);
             _root.Children.Add(card);
         }
     }

@@ -24,6 +24,8 @@ namespace NexusDock.Services
 
         public static string DisplayName(string path)
         {
+            if (Targets.IsStore(path)) return Targets.StoreName(path) ?? "App";
+            if (Targets.IsWeb(path)) return Targets.WebName(path);
             try
             {
                 string target = ResolveTarget(path);
@@ -85,12 +87,31 @@ namespace NexusDock.Services
         {
             if (string.IsNullOrEmpty(path)) return null;
             if (IconCache.TryGetValue(path, out var cached)) return cached;
+            if (Targets.IsSpecial(path))
+            {
+                // Store apps: the app's own logo. Websites: the site's icon, or your browser's icon until that loads.
+                var special = Targets.IsStore(path) ? Targets.StoreIcon(path) : Targets.WebIcon(path);
+                if (special != null) { IconCache[path] = special; return special; }
+                return Targets.IsWeb(path) ? GetIcon(BrowserIconPath()) : null;
+            }
             var tcs = new System.Threading.Tasks.TaskCompletionSource<ImageSource>();
             // Cache the icon whenever it arrives, even if this caller stopped waiting (the shell is slow right after boot).
             tcs.Task.ContinueWith(t => { if (t.Result != null) IconCache[path] = t.Result; });
             IconQueue.Add((path, tcs));
             return tcs.Task.Wait(8000) ? tcs.Task.Result : null; // failures aren't cached, so they get retried
         }
+
+        /// <summary>A stand-in .html file whose icon is the default browser's.</summary>
+        private static string BrowserIconPath()
+        {
+            string f = Path.Combine(Path.GetTempPath(), "NexusDock-browser.html");
+            try { if (!File.Exists(f)) File.WriteAllText(f, ""); } catch { }
+            return f;
+        }
+
+        /// <summary>Whether a dock entry still points at something: a file, a folder, a Store app or a website.</summary>
+        public static bool Exists(string path) =>
+            Targets.IsSpecial(path) || (!string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path)));
 
         /// <summary>Forgets cached icons (used when Explorer restarts and its icon cache is rebuilt).</summary>
         public static void ClearIconCache() { IconCache.Clear(); LinkCache.Clear(); _genericIndex = -2; }
@@ -143,6 +164,7 @@ namespace NexusDock.Services
         /// <summary>Key that identifies the same app reached through different paths (a shortcut and its exe, say).</summary>
         public static string AppKey(string path)
         {
+            if (Targets.IsSpecial(path)) return path.ToLowerInvariant();
             string t = ResolveTarget(path);
             if (string.IsNullOrEmpty(t)) t = path;
             try { t = Path.GetFullPath(Environment.ExpandEnvironmentVariables(t)); } catch { }
@@ -219,6 +241,7 @@ namespace NexusDock.Services
         /// <summary>Brings an existing top-level window of the exe to the front. Returns false if none.</summary>
         public static bool FocusExisting(string exePath)
         {
+            if (Targets.IsSpecial(exePath)) return false;
             IntPtr found = IntPtr.Zero;
             var pathCache = new Dictionary<uint, string>();
             Native.EnumWindows((h, l) =>
@@ -250,6 +273,16 @@ namespace NexusDock.Services
         {
             try
             {
+                if (Targets.IsStore(path))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true });
+                    return;
+                }
+                if (Targets.IsWeb(path))
+                {
+                    Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    return;
+                }
                 string target = ResolveTarget(path);
                 var psi = new ProcessStartInfo(fileToOpen != null ? target : path) { UseShellExecute = true };
                 if (fileToOpen != null) psi.Arguments = Quote(fileToOpen);
@@ -268,6 +301,7 @@ namespace NexusDock.Services
 
         public static void OpenFileLocation(string path)
         {
+            if (Targets.IsSpecial(path)) return;
             string target = ResolveTarget(path);
             if (File.Exists(target))
                 Process.Start(new ProcessStartInfo("explorer.exe", "/select," + Quote(target)) { UseShellExecute = true });

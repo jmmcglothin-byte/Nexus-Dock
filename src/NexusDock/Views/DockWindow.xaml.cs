@@ -395,9 +395,9 @@ namespace NexusDock.Views
                 // their launches are added together, and the shortcut is shown because it carries the proper name and icon.
                 var hidden = new HashSet<string>(S.HiddenFromTop.Select(AppCatalog.AppKey));
                 return S.LaunchCounts
-                    .Where(kv => File.Exists(kv.Key) && !AppCatalog.IsOneOffTool(kv.Key))
+                    .Where(kv => AppCatalog.Exists(kv.Key) && !AppCatalog.IsOneOffTool(kv.Key))
                     .Select(kv => new { kv.Key, kv.Value, App = AppCatalog.AppKey(kv.Key) })
-                    .Where(x => !hidden.Contains(x.App) && (x.App.EndsWith(".lnk") || x.App.Contains("://") || File.Exists(x.App) || Directory.Exists(x.App)))
+                    .Where(x => !hidden.Contains(x.App) && (x.App.EndsWith(".lnk") || AppCatalog.Exists(x.App)))
                     .GroupBy(x => x.App)
                     .Select(g => new
                     {
@@ -703,10 +703,13 @@ namespace NexusDock.Views
                 AddToList(l, app.Path);
                 RebuildTabs();
             }, indent: 14);
-            Item("", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
+            if (!Targets.IsSpecial(app.Path))
+                Item("", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
             Item("", "Remove from dock", () => RemoveFromCurrent(app));
 
             var uninstall = UninstallService.Find(app.Path);
+            if (uninstall == null && Targets.IsStore(app.Path) && Targets.StorePackage(app.Path) is string pkg)
+                uninstall = new UninstallInfo { DisplayName = app.Name, Publisher = "Microsoft Store app", SizeText = "Store app", PackageFullName = pkg };
             if (uninstall != null)
                 Item("", "Uninstall…", () => ConfirmUninstall(app, uninstall), danger: true);
 
@@ -714,10 +717,10 @@ namespace NexusDock.Views
             popup.IsOpen = true;
         }
 
-        private void AddToList(AppList list, string path)
+        private void AddToList(AppList list, string path, string name = null)
         {
             if (!list.Apps.Any(a => a.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                list.Apps.Add(new AppEntry { Path = path, Name = AppCatalog.DisplayName(path) });
+                list.Apps.Add(new AppEntry { Path = path, Name = name ?? AppCatalog.DisplayName(path) });
             SaveSettings();
             Notify($"Added to {list.Name}");
         }
@@ -855,16 +858,38 @@ namespace NexusDock.Views
             CountLaunch(app.Path);
         }
 
+        /// <summary>A web address dragged from a browser (the address bar, a link or a tab), if any.</summary>
+        private static string DroppedUrl(IDataObject data)
+        {
+            try
+            {
+                foreach (var fmt in new[] { "UniformResourceLocatorW", "UniformResourceLocator", DataFormats.UnicodeText, DataFormats.Text })
+                {
+                    if (!data.GetDataPresent(fmt)) continue;
+                    object o = data.GetData(fmt);
+                    string text = o is System.IO.MemoryStream ms
+                        ? (fmt.EndsWith("W") ? System.Text.Encoding.Unicode : System.Text.Encoding.Default).GetString(ms.ToArray())
+                        : o as string;
+                    text = text?.Split('\0', '\r', '\n')[0].Trim();
+                    if (Targets.IsWeb(text)) return Targets.NormalizeUrl(text);
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private void Window_DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) || DroppedUrl(e.Data) != null ? DragDropEffects.Link : DragDropEffects.None;
             e.Handled = true;
         }
 
         private void Window_Drop(object sender, DragEventArgs e)
         {
-            if (!(e.Data.GetData(DataFormats.FileDrop) is string[] files)) return;
-            var pinnable = files.Where(f => new[] { ".exe", ".lnk", ".url", ".bat", ".cmd" }
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null && DroppedUrl(e.Data) is string url) files = new[] { url };
+            if (files == null) return;
+            var pinnable = files.Where(f => Targets.IsWeb(f) || new[] { ".exe", ".lnk", ".url", ".bat", ".cmd" }
                 .Contains(System.IO.Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToList();
             if (pinnable.Count == 0) return;
 
@@ -1487,7 +1512,7 @@ namespace NexusDock.Views
                     row.Children.Add(new Image { Source = a.Icon, Width = 22, Height = 22, Margin = new Thickness(0, 0, 10, 0) });
                     row.Children.Add(new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 270 });
                     var b = new Button { Content = row, Style = (Style)FindResource("GlassButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 5, 8, 5) };
-                    b.Click += (s2, a2) => { popup.IsOpen = false; AllAppsService.Launch(a); if (!a.IsStoreApp) CountLaunch(a.Path); };
+                    b.Click += (s2, a2) => { popup.IsOpen = false; AllAppsService.Launch(a); CountLaunch(a.IsStoreApp ? Targets.StorePath(a.StoreAppId) : a.Path); };
                     b.MouseRightButtonUp += (s2, a2) => { a2.Handled = true; ShowInstalledAppMenu(b, a, popup); };
                     list.Children.Add(b);
                 }
@@ -1528,15 +1553,16 @@ namespace NexusDock.Views
                 b.Click += (s, e) => { popup.IsOpen = false; parent.IsOpen = false; act(); };
                 stack.Children.Add(b);
             }
-            Item("\uE768", "Open", () => { AllAppsService.Launch(app); if (!app.IsStoreApp) CountLaunch(app.Path); });
+            string dockPath = app.IsStoreApp ? Targets.StorePath(app.StoreAppId) : app.Path;
+            Item("\uE768", "Open", () => { AllAppsService.Launch(app); CountLaunch(dockPath); });
+            stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
+            foreach (var list in S.Lists)
+            {
+                var l = list;
+                Item(l.Glyph, l.Name, () => { AddToList(l, dockPath, app.Name); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
+            }
             if (!app.IsStoreApp)
             {
-                stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
-                foreach (var list in S.Lists)
-                {
-                    var l = list;
-                    Item(l.Glyph, l.Name, () => { AddToList(l, app.Path); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
-                }
                 Item("\uE838", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
                 var info = UninstallService.Find(app.Path);
                 if (info != null)

@@ -93,11 +93,11 @@ namespace NexusDock.Services
             }
         }
 
-        private static async Task<ImageSource> LogoAsync(Windows.ApplicationModel.Core.AppListEntry entry)
+        internal static async Task<ImageSource> LogoAsync(Windows.ApplicationModel.Core.AppListEntry entry, int size = 48)
         {
             try
             {
-                var logo = entry.DisplayInfo.GetLogo(new Windows.Foundation.Size(48, 48));
+                var logo = entry.DisplayInfo.GetLogo(new Windows.Foundation.Size(size, size));
                 using var stream = await logo.OpenReadAsync();
                 using var net = System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(stream);
                 var ms = new MemoryStream();
