@@ -49,6 +49,7 @@ namespace NexusDock.Services
         public static int Run()
         {
             Log.Info("Sensor helper starting");
+            UpdateService.RememberExe();
             var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
             try { computer.Open(); }
             catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
@@ -75,6 +76,12 @@ namespace NexusDock.Services
                     var wait = server.WaitForConnectionAsync();
                     while (!wait.Wait(2000))
                     {
+                        if (UpdateService.ExeReplaced())
+                        {
+                            Log.Info("Sensor helper exiting: Nexus Dock was updated");
+                            computer.Close();
+                            return 0;
+                        }
                         if (DockIsRunning()) lastDockSeen = DateTime.Now;
                         else
                         {
@@ -89,7 +96,7 @@ namespace NexusDock.Services
                     }
 
                     using var writer = new StreamWriter(server, new UTF8Encoding(false)) { AutoFlush = true };
-                    while (server.IsConnected)
+                    while (server.IsConnected && !UpdateService.ExeReplaced())
                     {
                         computer.Accept(visitor);
                         writer.WriteLine(JsonSerializer.Serialize(Read(computer)));

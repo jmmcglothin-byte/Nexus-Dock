@@ -18,8 +18,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" .
+          git clone --depth 60 --branch "${{ github.ref_name }}" "https://x-access-token:$env:GH_TOKEN@github.com/${{ github.repository }}.git" .
           git log -1 --oneline
+
+      # Release notes: the commit titles since the previous build (shown in the dock's update alert).
+      - name: Write release notes
+        shell: pwsh
+        run: |
+          $range = "-5"
+          $tags = git ls-remote --tags origin "build-*" | Where-Object { $_ -notmatch '\^\{\}$' }
+          $prev = $tags | ForEach-Object { $p = $_ -split "\s+"; [pscustomobject]@{ Sha = $p[0]; N = [int]($p[1] -replace '.*build-','') } } |
+            Sort-Object N -Descending | Select-Object -First 1
+          if ($prev) {
+            git cat-file -e "$($prev.Sha)^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) { $range = "$($prev.Sha)..HEAD" }
+          }
+          $lines = git log --no-merges --format="- %s" $range
+          if (-not $lines) { $lines = git log -1 --format="- %s" }
+          $notes = "## What's new`n" + ($lines -join "`n") + "`n`nDownload **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**. If you already have Nexus Dock, it updates itself."
+          Set-Content -Path notes.md -Value $notes -Encoding utf8
+          Get-Content notes.md
+          exit 0
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -55,6 +74,4 @@ jobs:
             dist/NexusDock.zip
             dist/NexusDock.exe
             dist/NexusDock.js
-          body: |
-            Download **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed:
-            click **More info → Run anyway**.
+          body_path: notes.md

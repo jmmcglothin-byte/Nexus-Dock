@@ -102,7 +102,7 @@ namespace NexusDock.Views
             ("Media", "Media", "\uE8D6"), ("Running", "Running apps", "\uE737"), ("Connections", "Connections", "\uE701"),
             ("Downloads", "Downloads", "\uE896"), ("Tools", "Tools", "\uE90F"), ("Start", "Start button", "\uE782"),
             ("Taskbar", "Windows taskbar", "\uE75B"), ("Game", "Game mode", "\uE7FC"), ("SignalRgb", "SignalRGB", "\uE781"),
-            ("PcCare", "PC care", "\uE90F"), ("Startup", "Startup and backup", "\uE7B8")
+            ("PcCare", "PC care", "\uE90F"), ("Startup", "Startup and backup", "\uE7B8"), ("Updates", "Updates", "\uE895")
         };
         private string _page = "Layout";
         private StackPanel _nav;
@@ -128,6 +128,7 @@ namespace NexusDock.Views
                 case "SignalRgb": PageSignalRgb(); break;
                 case "PcCare": PagePcCare(); break;
                 case "Startup": PageStartup(); break;
+                case "Updates": PageUpdates(); break;
             }
         }
 
@@ -446,6 +447,32 @@ namespace NexusDock.Views
             _root.Children.Add(care);
             Toggle("After uninstalling from the dock, look for leftover folders", S.ScanLeftovers, v => { S.ScanLeftovers = v; _dock.SaveSettings(); },
                 "You approve every folder, and removed ones go to the Recycle Bin.");
+        }
+
+        private void PageUpdates()
+        {
+            Section("Updates");
+            _root.Children.Add(new TextBlock
+            {
+                Text = UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel}." : "This is a local test build, so it doesn't update itself.",
+                Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap
+            });
+            Toggle("Check for updates automatically", S.AutoUpdateCheck, v => { S.AutoUpdateCheck = v; Changed(); },
+                "Checks GitHub shortly after the dock starts and every 6 hours. Nothing is downloaded until you say so.");
+            var row = new WrapPanel();
+            var check = Ui.Button("Check now");
+            check.Click += async (s, e) => { check.IsEnabled = false; check.Content = "Checking…"; await _dock.CheckForUpdatesAsync(true); check.Content = "Check now"; check.IsEnabled = true; };
+            var page = Ui.Button("All releases on GitHub");
+            page.Click += (s, e) => Process.Start(new ProcessStartInfo(UpdateService.ReleasesPage) { UseShellExecute = true });
+            row.Children.Add(check); row.Children.Add(page);
+            _root.Children.Add(row);
+            if (S.SkippedBuild > 0)
+            {
+                var unskip = Ui.Button($"Offer build {S.SkippedBuild} again (you skipped it)");
+                unskip.HorizontalAlignment = HorizontalAlignment.Left;
+                unskip.Click += (s, e) => { S.SkippedBuild = 0; Changed(); Rebuild(); };
+                _root.Children.Add(unskip);
+            }
         }
 
         private void PageStartup()

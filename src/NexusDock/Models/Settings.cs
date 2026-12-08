@@ -122,6 +122,8 @@ namespace NexusDock.Models
 
         // Startup
         public bool StartWithWindows { get; set; } = false;
+        public bool AutoUpdateCheck { get; set; } = true;
+        public int SkippedBuild { get; set; } = 0;
 
         public static Settings CreateDefault()
         {

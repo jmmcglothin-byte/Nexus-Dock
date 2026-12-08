@@ -46,6 +46,9 @@ namespace NexusDock
                 return;
             }
 
+            // After a self-update: wait for the old copy to close, then remove it.
+            UpdateService.FinishUpdate(e.Args);
+
             _instance = new Mutex(true, SensorHost.DockMutexName, out bool first);
             if (!first)
             {

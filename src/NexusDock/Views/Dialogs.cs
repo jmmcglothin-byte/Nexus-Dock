@@ -274,4 +274,81 @@ namespace NexusDock.Views
             Loaded += (s, e) => url.Focus();
         }
     }
+
+    /// <summary>"A new build is ready" with what's new, then a progress bar while it downloads.</summary>
+    public class UpdateWindow : Window
+    {
+        public event Action Skipped;
+        public event Action<string> Downloaded;
+        private readonly System.Threading.CancellationTokenSource _cancel = new System.Threading.CancellationTokenSource();
+
+        public UpdateWindow(NexusDock.Services.UpdateInfo info, int current)
+        {
+            Title = "Nexus Dock update";
+            Width = 440; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = Ui.Panel; Foreground = Ui.Text; FontFamily = Ui.Font;
+            ShowInTaskbar = true; Topmost = true;
+            SourceInitialized += (s, e) => Ui.Glass(this, false);
+            Closing += (s, e) => _cancel.Cancel();
+
+            var root = new StackPanel { Margin = new Thickness(20) };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            head.Children.Add(new TextBlock { Text = "\uE895", FontFamily = Ui.Glyphs, FontSize = 22, Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = $"Build {info.Build} is ready", FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            root.Children.Add(head);
+            root.Children.Add(new TextBlock { Text = $"You have build {current}. It downloads about {info.ExeSize / 1048576.0:0} MB, swaps itself in and restarts the dock. Your settings stay as they are.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+
+            string notes = (info.Notes ?? "").Split(new[] { "\n\nDownload" }, StringSplitOptions.None)[0]
+                .Replace("## What's new", "").Replace("\r", "").Trim();
+            if (notes.Length > 0)
+            {
+                root.Children.Add(new TextBlock { Text = "What's new", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+                var notesBox = new TextBlock { Text = notes.Replace("- ", "• "), TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+                root.Children.Add(new ScrollViewer { Content = notesBox, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 12) });
+            }
+
+            var bar = new ProgressBar { Height = 6, Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6),
+                Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)), Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), BorderThickness = new Thickness(0) };
+            var status = new TextBlock { Foreground = Ui.Dim, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap };
+            root.Children.Add(bar); root.Children.Add(status);
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var skip = Ui.Button("Skip this build");
+            var later = Ui.Button("Later"); later.IsCancel = true;
+            var go = Ui.Button("Update and restart", new SolidColorBrush(Color.FromRgb(46, 230, 201))); go.IsDefault = true;
+            skip.Click += (s, e) => { Skipped?.Invoke(); Close(); };
+            later.Click += (s, e) => Close();
+            go.Click += async (s, e) =>
+            {
+                go.IsEnabled = skip.IsEnabled = false;
+                later.Content = "Cancel";
+                bar.Visibility = status.Visibility = Visibility.Visible;
+                status.Text = "Downloading…";
+                var progress = new Progress<double>(p => { bar.Value = p; status.Text = $"Downloading… {p:P0}"; });
+                try
+                {
+                    string exe = await NexusDock.Services.UpdateService.DownloadAsync(info, progress, _cancel.Token);
+                    status.Text = "Installing and restarting…";
+                    later.IsEnabled = false;
+                    await System.Threading.Tasks.Task.Delay(400);
+                    Downloaded?.Invoke(exe);
+                    Close();
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    NexusDock.Services.Log.Error("Update download", ex);
+                    status.Text = "The download failed: " + ex.Message;
+                    status.Foreground = Ui.Danger;
+                    go.IsEnabled = skip.IsEnabled = true;
+                    go.Content = "Try again";
+                    later.Content = "Later";
+                }
+            };
+            buttons.Children.Add(skip); buttons.Children.Add(later); buttons.Children.Add(go);
+            root.Children.Add(buttons);
+            Content = root;
+        }
+    }
 }

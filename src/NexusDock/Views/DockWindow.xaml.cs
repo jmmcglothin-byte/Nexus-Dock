@@ -74,6 +74,7 @@ namespace NexusDock.Views
             InitializeComponent();
             DataContext = VM;
             InitModules();
+            StartUpdateChecks();
 
             SourceInitialized += OnSourceInitialized;
             Loaded += (s, e) => { Reposition(); ApplyModuleLayout(); };
@@ -1907,6 +1908,7 @@ namespace NexusDock.Views
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(OpenSettings));
             menu.Items.Add("Edit layout (move, detach, combine modules)", null, (s, e) => Dispatcher.Invoke(() => SetEditMode(true)));
+            menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
             _tray.ContextMenuStrip = menu;
