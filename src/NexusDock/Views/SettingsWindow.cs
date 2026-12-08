@@ -469,7 +469,7 @@ namespace NexusDock.Views
             Section("Updates");
             _root.Children.Add(new TextBlock
             {
-                Text = (UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel} (build {Log.BuildNumber})." : "This is a local test build, so it doesn't update itself.")
+                Text = (UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel}." : "This is a local test build, so it doesn't update itself.")
                     + "\nMemory right now: " + Log.MemoryLine(),
                 Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap
             });
@@ -484,7 +484,7 @@ namespace NexusDock.Views
             _root.Children.Add(row);
             if (S.SkippedBuild > 0)
             {
-                var unskip = Ui.Button($"Offer the update you skipped again (build {S.SkippedBuild})");
+                var unskip = Ui.Button("Offer the update you skipped again");
                 unskip.HorizontalAlignment = HorizontalAlignment.Left;
                 unskip.Click += (s, e) => { S.SkippedBuild = 0; Changed(); Rebuild(); };
                 _root.Children.Add(unskip);
