@@ -74,6 +74,8 @@ namespace NexusDock.Models
         public bool ShowLabels { get; set; } = false;
         public double DockScale { get; set; } = 1.0;      // whole dock, 0.7 .. 1.5
         public bool ShowRunningApps { get; set; } = true;
+        /// <summary>Also list apps running in the background with no open window (tray apps like Discord or Steam when closed to tray).</summary>
+        public bool RunningShowBackground { get; set; } = false;
         public bool ShowTaskManager { get; set; } = true;
         public bool ShowPower { get; set; } = false;
         public bool ShowStart { get; set; } = true;

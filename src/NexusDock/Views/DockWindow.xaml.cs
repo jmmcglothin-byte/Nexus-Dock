@@ -1361,6 +1361,7 @@ namespace NexusDock.Views
             try
             {
                 var list = await Task.Run(() => RunningAppsService.List());
+                if (!S.RunningShowBackground) list = list.Where(a => a.HasWindow).ToList();
                 _runningAll = list;
                 var shown = list.Take(RunningShown).ToList();
                 bool same = shown.Count == VM.RunningApps.Count &&

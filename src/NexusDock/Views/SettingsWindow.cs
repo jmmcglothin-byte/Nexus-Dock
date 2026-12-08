@@ -332,7 +332,9 @@ namespace NexusDock.Views
             Section("Running apps");
             ModulePlacement(ModuleIds.Running);
             Toggle("Running apps section", S.ShowRunningApps, v => { S.ShowRunningApps = v; Changed(); },
-                "Apps that are open or running in the background, like the right side of the taskbar. Click to open, right-click to close or pin.");
+                "Apps you have open, like the taskbar. Click to open, right-click to close or pin.");
+            Toggle("Also show background apps", S.RunningShowBackground, v => { S.RunningShowBackground = v; Changed(); },
+                "Adds apps that are running with no open window, such as Discord, Steam or SignalRGB minimized to the tray. They show slightly dimmed.");
         }
 
         private void PageConnections()
