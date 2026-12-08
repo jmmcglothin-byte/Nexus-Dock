@@ -174,8 +174,19 @@ namespace NexusDock.Views
             Native.RegisterHotKey(_hwnd, 2, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'D');
         }
 
+        private static readonly int WmTaskbarCreated = (int)RegisterWindowMessage("TaskbarCreated");
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern uint RegisterWindowMessage(string name);
+
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            if (msg == WmTaskbarCreated && WmTaskbarCreated != 0)
+            {
+                // Explorer (re)started, e.g. right after sign-in: its icon cache is fresh, so reload ours.
+                AppCatalog.ClearIconCache();
+                Dispatcher.BeginInvoke(new Action(RebuildApps));
+                foreach (var v in VM.RunningApps) v.Icon = null;
+            }
             if (msg == Native.WM_HOTKEY)
             {
                 int id = wParam.ToInt32();
@@ -380,11 +391,24 @@ namespace NexusDock.Views
         {
             if (listId == Settings.TopListId)
             {
+                // One entry per app: a shortcut and the exe it points to (Steam.lnk and steam.exe) count as the same app,
+                // their launches are added together, and the shortcut is shown because it carries the proper name and icon.
+                var hidden = new HashSet<string>(S.HiddenFromTop.Select(AppCatalog.AppKey));
                 return S.LaunchCounts
-                    .Where(kv => !S.HiddenFromTop.Contains(kv.Key, StringComparer.OrdinalIgnoreCase) && File.Exists(kv.Key))
-                    .OrderByDescending(kv => kv.Value)
+                    .Where(kv => File.Exists(kv.Key) && !AppCatalog.IsOneOffTool(kv.Key))
+                    .Select(kv => new { kv.Key, kv.Value, App = AppCatalog.AppKey(kv.Key) })
+                    .Where(x => !hidden.Contains(x.App) && (x.App.EndsWith(".lnk") || x.App.Contains("://") || File.Exists(x.App) || Directory.Exists(x.App)))
+                    .GroupBy(x => x.App)
+                    .Select(g => new
+                    {
+                        Path = g.OrderByDescending(x => x.Key.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)).ThenByDescending(x => x.Value).First().Key,
+                        Count = g.Sum(x => x.Value)
+                    })
+                    .GroupBy(x => AppCatalog.DisplayName(x.Path), StringComparer.OrdinalIgnoreCase) // same name twice: keep the busier one
+                    .Select(g => g.OrderByDescending(x => x.Count).First())
+                    .OrderByDescending(x => x.Count)
                     .Take(S.TopCount)
-                    .Select(kv => new AppEntry { Path = kv.Key, Name = AppCatalog.DisplayName(kv.Key) })
+                    .Select(x => new AppEntry { Path = x.Path, Name = AppCatalog.DisplayName(x.Path) })
                     .ToList();
             }
             return S.Lists.FirstOrDefault(l => l.Id == listId)?.Apps ?? new List<AppEntry>();
@@ -405,9 +429,32 @@ namespace NexusDock.Views
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             VM.EmptyHint = VM.Apps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RetryMissingIcons();
             _ = RefreshRunningAsync();
             _lightsWereStreaming = true;
             RenderLights();
+        }
+
+        private int _iconRetryGen;
+
+        /// <summary>Right after sign-in Windows' icon service isn't ready, so some icons come back empty.
+        /// Keep asking for the missing ones for a couple of minutes instead of leaving blank tiles.</summary>
+        private async void RetryMissingIcons()
+        {
+            int gen = ++_iconRetryGen;
+            foreach (int delay in new[] { 1500, 4000, 8000, 15000, 30000, 60000, 120000 })
+            {
+                await Task.Delay(delay);
+                if (gen != _iconRetryGen) return; // the list was rebuilt; that rebuild runs its own retries
+                var missing = VM.Apps.Where(a => a.Icon == null).ToList();
+                if (missing.Count == 0) return;
+                foreach (var a in missing)
+                {
+                    var img = await Task.Run(() => AppCatalog.GetIcon(a.Path));
+                    if (img != null) a.Icon = img;
+                }
+                Log.Info($"Icon retry: {missing.Count(a => a.Icon == null)} of {missing.Count} still missing");
+            }
         }
 
         private void SwitchList(string id)
@@ -1141,6 +1188,8 @@ namespace NexusDock.Views
                         }
                     }
                 }
+                foreach (var vm in VM.RunningApps.Where(v => v.Icon == null).ToList())
+                    vm.Icon = await Task.Run(() => AppCatalog.GetIcon(vm.App.ExePath));
                 VM.RunningVisibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
             catch (Exception ex) { Log.Error("Running apps", ex); }

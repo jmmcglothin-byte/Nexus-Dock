@@ -43,18 +43,21 @@ namespace NexusDock.Services
         public static string ResolveTarget(string path)
         {
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
-            return LinkCache.GetOrAdd(path, p =>
+            if (LinkCache.TryGetValue(path, out var known)) return known;
+            try
             {
-                try
-                {
-                    Type t = Type.GetTypeFromProgID("WScript.Shell");
-                    dynamic shell = Activator.CreateInstance(t);
-                    dynamic link = shell.CreateShortcut(p);
-                    string target = link.TargetPath as string;
-                    Marshal.FinalReleaseComObject(link);
-                    Marshal.FinalReleaseComObject(shell);
-                    return string.IsNullOrEmpty(target) ? p : target;
-                }
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                dynamic shell = Activator.CreateInstance(t);
+                dynamic link = shell.CreateShortcut(path);
+                string target = link.TargetPath as string;
+                Marshal.FinalReleaseComObject(link);
+                Marshal.FinalReleaseComObject(shell);
+                if (string.IsNullOrEmpty(target)) return path;   // not cached: right after boot this can fail, so try again later
+                LinkCache[path] = target;
+                return target;
+            }
+            catch { return path; }
+        }
                 catch { return p; }
             });
         }
@@ -86,10 +89,28 @@ namespace NexusDock.Services
             if (string.IsNullOrEmpty(path)) return null;
             if (IconCache.TryGetValue(path, out var cached)) return cached;
             var tcs = new System.Threading.Tasks.TaskCompletionSource<ImageSource>();
+            // Cache the icon whenever it arrives, even if this caller stopped waiting (the shell is slow right after boot).
+            tcs.Task.ContinueWith(t => { if (t.Result != null) IconCache[path] = t.Result; });
             IconQueue.Add((path, tcs));
-            var img = tcs.Task.Wait(8000) ? tcs.Task.Result : null;
-            if (img != null) IconCache[path] = img; // failures aren't cached, so they get retried next time
-            return img;
+            return tcs.Task.Wait(8000) ? tcs.Task.Result : null; // failures aren't cached, so they get retried
+        }
+
+        /// <summary>Forgets cached icons (used when Explorer restarts and its icon cache is rebuilt).</summary>
+        public static void ClearIconCache() { IconCache.Clear(); LinkCache.Clear(); _genericIndex = -2; }
+
+        /// <summary>True when every pixel is transparent: what the shell hands back before it has finished starting.</summary>
+        private static bool IsBlank(BitmapSource src)
+        {
+            try
+            {
+                var conv = src.Format == PixelFormats.Bgra32 ? src : new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+                int w = conv.PixelWidth, h = conv.PixelHeight;
+                var px = new byte[w * h * 4];
+                conv.CopyPixels(px, w * 4, 0);
+                for (int i = 3; i < px.Length; i += 4) if (px[i] > 8) return false;
+                return true;
+            }
+            catch { return false; }
         }
 
         /// <summary>Tries the path, then a shortcut's target, then the exe's embedded icon; skips the blank document icon.</summary>
@@ -114,13 +135,28 @@ namespace NexusDock.Services
                     if (ico != null)
                     {
                         var src = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        src.Freeze();
-                        return src;
+                        if (!IsBlank(src)) { src.Freeze(); return src; }
                     }
                 }
                 catch { }
             }
             return generic ? null : img;
+        }
+
+        /// <summary>Key that identifies the same app reached through different paths (a shortcut and its exe, say).</summary>
+        public static string AppKey(string path)
+        {
+            string t = ResolveTarget(path);
+            if (string.IsNullOrEmpty(t)) t = path;
+            try { t = Path.GetFullPath(Environment.ExpandEnvironmentVariables(t)); } catch { }
+            return t.ToLowerInvariant();
+        }
+
+        /// <summary>Installers, uninstallers and firmware updaters: launched once, not apps you want pinned in Top used.</summary>
+        public static bool IsOneOffTool(string path)
+        {
+            string n = Path.GetFileNameWithoutExtension(ResolveTarget(path) ?? path).ToLowerInvariant();
+            return n.Contains("setup") || n.Contains("uninst") || n.Contains("installer") || n.Contains("firmware update");
         }
 
         private static int GenericIndex()
@@ -129,8 +165,9 @@ namespace NexusDock.Services
             var info = new Native.SHFILEINFO();
             const uint SHGFI_USEFILEATTRIBUTES = 0x10;
             IntPtr r = Native.SHGetFileInfo("x.nexusdock-unknown", 0x80, ref info, (uint)Marshal.SizeOf(info), Native.SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES);
-            _genericIndex = r == IntPtr.Zero ? -1 : info.iIcon;
-            return _genericIndex;
+            int idx = r == IntPtr.Zero ? -1 : info.iIcon;
+            if (idx >= 0) _genericIndex = idx; // only remember a real answer; at boot this can fail
+            return idx;
         }
 
         private static ImageSource LoadIcon(string path, out bool generic)
@@ -150,6 +187,7 @@ namespace NexusDock.Services
                 try
                 {
                     var src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    if (IsBlank(src)) return null;
                     src.Freeze();
                     return src;
                 }
