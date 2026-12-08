@@ -76,6 +76,8 @@ namespace NexusDock.Views
 
         private const double MaxThumbW = 230, MaxThumbH = 140;
         private readonly List<(IntPtr thumb, Border box, Target target)> _thumbs = new List<(IntPtr, Border, Target)>();
+        private readonly List<(Border box, Target target)> _pending = new List<(Border, Target)>();
+        private bool _logged;
         private readonly StackPanel _cards;
         private readonly FrameworkElement _anchor;
         private readonly string _edge;
@@ -89,7 +91,7 @@ namespace NexusDock.Views
                              List<string> recentFiles, Brush accent)
         {
             _anchor = anchor; _edge = edge; _icon = icon;
-            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight;
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.Manual;
             ShowInTaskbar = false; Topmost = true; ShowActivated = false;
             Background = new SolidColorBrush(Color.FromArgb(200, 16, 26, 30));
             FontFamily = Ui.Font; Foreground = Ui.Text;
@@ -99,7 +101,12 @@ namespace NexusDock.Views
                 // Never take focus away from what you're doing, and stay out of Alt+Tab.
                 SetWindowLong(_hwnd, Native.GWL_EXSTYLE, Native.GetWindowLong(_hwnd, Native.GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
                 Ui.Glass(this, false);
-                foreach (var w in windows.Take(8)) AddCard(w, accent);
+                // Live pictures need this window's handle, so they're hooked up now (the cards were laid out already).
+                foreach (var c in _pending)
+                {
+                    if (DwmRegisterThumbnail(_hwnd, c.target.Hwnd, out IntPtr thumb) == 0) _thumbs.Add((thumb, c.box, c.target));
+                }
+                Place();
             };
 
             var root = new StackPanel { Margin = new Thickness(10) };
@@ -125,10 +132,19 @@ namespace NexusDock.Views
                     root.Children.Add(b);
                 }
             }
+            foreach (var w in windows.Take(8)) AddCard(w, accent);
             Content = root;
 
+            // Work out the exact size up front instead of letting the window size itself as pictures arrive; that
+            // could leave it shorter than its content.
+            root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Width = Math.Ceiling(root.DesiredSize.Width);
+            Height = Math.Ceiling(root.DesiredSize.Height);
+
             Loaded += (s, e) => { Place(); UpdateThumbs(); };
-            SizeChanged += (s, e) => { Place(); UpdateThumbs(); };
+            SizeChanged += (s, e) => UpdateThumbs();
+            DpiChanged += (s, e) => Dispatcher.BeginInvoke(new Action(() => { Place(); UpdateThumbs(); }));
+            ContentRendered += (s, e) => UpdateThumbs();
             Closed += (s, e) => { foreach (var t in _thumbs) DwmUnregisterThumbnail(t.thumb); _thumbs.Clear(); };
         }
 
@@ -150,20 +166,19 @@ namespace NexusDock.Views
             card.Child = stack;
             _cards.Children.Add(card);
 
-            IntPtr thumb = IntPtr.Zero;
             bool minimized = Native.IsIconic(w.Hwnd);
-            if (!minimized && DwmRegisterThumbnail(_hwnd, w.Hwnd, out thumb) == 0 && DwmQueryThumbnailSourceSize(thumb, out var size) == 0 && size.X > 0 && size.Y > 0)
+            if (!minimized && GetWindowRect(w.Hwnd, out var src) && src.Right - src.Left > 0 && src.Bottom - src.Top > 0)
             {
                 // Fit the window's shape into the card.
-                double scale = Math.Min(MaxThumbW / size.X, MaxThumbH / size.Y);
-                box.Width = Math.Max(60, size.X * scale);
-                box.Height = Math.Max(40, size.Y * scale);
-                _thumbs.Add((thumb, box, w));
+                double sw = src.Right - src.Left, sh = src.Bottom - src.Top;
+                double scale = Math.Min(MaxThumbW / sw, MaxThumbH / sh);
+                box.Width = Math.Max(60, Math.Round(sw * scale));
+                box.Height = Math.Max(40, Math.Round(sh * scale));
+                _pending.Add((box, w));
             }
             else
             {
                 // Windows has no live picture of a minimized window, so show the app's icon instead.
-                if (thumb != IntPtr.Zero) DwmUnregisterThumbnail(thumb);
                 box.Height = MaxThumbH * 0.6;
                 box.Child = new StackPanel
                 {
@@ -190,7 +205,13 @@ namespace NexusDock.Views
                 int i = _thumbs.FindIndex(t => t.target == w);
                 if (i >= 0) { DwmUnregisterThumbnail(_thumbs[i].thumb); _thumbs.RemoveAt(i); }
                 _cards.Children.Remove(card);
-                if (_cards.Children.Count == 0) { Emptied?.Invoke(); Close(); }
+                if (_cards.Children.Count == 0) { Emptied?.Invoke(); Close(); return; }
+                // Shrink to what's left.
+                var root = (FrameworkElement)Content;
+                root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Width = Math.Ceiling(root.DesiredSize.Width);
+                Height = Math.Ceiling(root.DesiredSize.Height);
+                Place();
             };
         }
 
@@ -202,11 +223,14 @@ namespace NexusDock.Views
             foreach (var (thumb, box, target) in _thumbs)
             {
                 if (!IsWindow(target.Hwnd)) continue;
+                if (box.ActualWidth <= 0 || !box.IsVisible) continue;
                 var p = box.TransformToAncestor(this).Transform(new Point(0, 0));
+                // Keep the picture inside its slot and inside this window, whatever the scaling.
+                double right = Math.Min(p.X + box.ActualWidth, ActualWidth), bottom = Math.Min(p.Y + box.ActualHeight, ActualHeight);
                 var props = new THUMBPROPS
                 {
                     dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                    rcDestination = new RECT { Left = (int)(p.X * k), Top = (int)(p.Y * k), Right = (int)((p.X + box.ActualWidth) * k), Bottom = (int)((p.Y + box.ActualHeight) * k) },
+                    rcDestination = new RECT { Left = (int)Math.Round(p.X * k), Top = (int)Math.Round(p.Y * k), Right = (int)Math.Floor(right * k), Bottom = (int)Math.Floor(bottom * k) },
                     opacity = 255, fVisible = true, fSourceClientAreaOnly = false
                 };
                 DwmUpdateThumbnailProperties(thumb, ref props);
@@ -226,9 +250,11 @@ namespace NexusDock.Views
                 if (_edge == "Top" || _edge == "Bottom") { a.Y = hr.Top; a2.Y = hr.Bottom; }
                 else { a.X = hr.Left; a2.X = hr.Right; }
             }
-            var (w, h) = Monitors.SizeOf(_hwnd);
-            var wa = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)a.X, (int)a.Y)).WorkingArea;
-            int gap = (int)(10 * VisualTreeHelper.GetDpi(this).DpiScaleX);
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)((a.X + a2.X) / 2), (int)((a.Y + a2.Y) / 2)));
+            var wa = screen.WorkingArea;
+            double k = Monitors.Scale(screen);
+            int w = (int)Math.Ceiling(Width * k), h = (int)Math.Ceiling(Height * k);
+            int gap = (int)(10 * k);
             double x, y;
             switch (_edge)
             {
@@ -240,7 +266,13 @@ namespace NexusDock.Views
             x = Math.Clamp(x, wa.Left + 4, Math.Max(wa.Left + 4, wa.Right - w - 4));
             y = Math.Clamp(y, wa.Top + 4, Math.Max(wa.Top + 4, wa.Bottom - h - 4));
             // Above everything, including the dock and floating panels (which are "always on top" windows too).
-            SetWindowPos(_hwnd, HWND_TOPMOST, (int)x, (int)y, 0, 0, 0x0001 /*NOSIZE*/ | 0x0010 /*NOACTIVATE*/);
+            SetWindowPos(_hwnd, HWND_TOPMOST, (int)x, (int)y, w, h, 0x0010 /*NOACTIVATE*/);
+            if (!_logged)
+            {
+                _logged = true;
+                Log.Info($"Preview: {w}x{h} px at {(int)x},{(int)y}; panel {(int)a.X},{(int)a.Y}-{(int)a2.X},{(int)a2.Y}; edge {_edge}; " +
+                         $"work area {wa.Left},{wa.Top}-{wa.Right},{wa.Bottom}; scale {k:0.##}");
+            }
         }
     }
 }
