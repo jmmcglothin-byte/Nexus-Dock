@@ -171,6 +171,26 @@ namespace NexusDock.Services
         private static string Fmt(double? t) => t.HasValue ? $"{t:0}°C" : "no reading";
 
         /// <summary>A believable temperature: without its driver LibreHardwareMonitor can report 0.</summary>
+        /// <summary>A memory stick's actual temperature, not the limits it also reports (High Limit 55, Critical 85…).</summary>
+        private static bool DimmTemp(ISensor s) => Real(s)
+            && s.Name.IndexOf("Limit", StringComparison.OrdinalIgnoreCase) < 0
+            && s.Name.IndexOf("Resolution", StringComparison.OrdinalIgnoreCase) < 0;
+
+        /// <summary>Graphics card first: NVIDIA, then AMD Radeon RX/Pro cards, then CPU-built-in graphics.</summary>
+        private static int GpuRank(IHardware h)
+        {
+            string n = h.Name ?? "";
+            bool builtIn = n.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase)
+                || n.Equals("AMD Radeon Graphics", StringComparison.OrdinalIgnoreCase)
+                || n.Contains("Vega", StringComparison.OrdinalIgnoreCase) && !n.Contains("RX", StringComparison.Ordinal);
+            return h.HardwareType switch
+            {
+                HardwareType.GpuNvidia => 3,
+                HardwareType.GpuAmd => builtIn ? 1 : 2,
+                _ => n.Contains("Arc", StringComparison.OrdinalIgnoreCase) ? 2 : 0
+            };
+        }
+
         private static bool Real(ISensor s) => s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value > 1 && s.Value < 150;
 
         private static bool DockIsRunning()
@@ -195,8 +215,9 @@ namespace NexusDock.Services
                     case HardwareType.Cpu: cpu ??= h; break;
                     case HardwareType.GpuNvidia:
                     case HardwareType.GpuAmd:
-                        if (gpu == null || gpu.HardwareType == HardwareType.GpuIntel) gpu = h; break;
-                    case HardwareType.GpuIntel: gpu ??= h; break;
+                    case HardwareType.GpuIntel:
+                        // Prefer the graphics card over the graphics built into the CPU (e.g. an RTX 5080 over a Ryzen's "Radeon(TM) Graphics").
+                        if (gpu == null || GpuRank(h) > GpuRank(gpu)) gpu = h; break;
                     case HardwareType.Memory: mem ??= h; break;
                 }
             }
@@ -233,14 +254,14 @@ namespace NexusDock.Services
                 d.RamUsedGb = used;
                 if (used.HasValue && avail.HasValue) d.RamTotalGb = used + avail;
                 // DIMM temperature sensors only exist on modules with a thermal sensor (most DDR5).
-                var dimm = all.Where(Real).ToList();
+                var dimm = all.Where(DimmTemp).ToList();
                 if (dimm.Count > 0) d.RamTemp = dimm.Max(s => s.Value.Value);
             }
             // Some LHM versions expose DIMMs as separate memory devices.
             if (d.RamTemp == null)
             {
                 var dimmTemps = computer.Hardware.Where(h => h.HardwareType == HardwareType.Memory)
-                    .SelectMany(h => AllSensors(h)).Where(Real).ToList();
+                    .SelectMany(h => AllSensors(h)).Where(DimmTemp).ToList();
                 if (dimmTemps.Count > 0) d.RamTemp = dimmTemps.Max(s => s.Value.Value);
             }
             return d;
