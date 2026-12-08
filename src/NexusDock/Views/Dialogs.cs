@@ -299,7 +299,7 @@ namespace NexusDock.Views
             root.Children.Add(head);
             root.Children.Add(new TextBlock { Text = $"You have build {current}. It downloads about {info.ExeSize / 1048576.0:0} MB, swaps itself in and restarts the dock. Your settings stay as they are.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
 
-            string notes = (info.Notes ?? "").Split(new[] { "\n\nDownload" }, StringSplitOptions.None)[0]
+            string notes = System.Text.RegularExpressions.Regex.Replace(info.Notes ?? "", "<!--.*?-->", "").Split(new[] { "\n\nDownload" }, StringSplitOptions.None)[0]
                 .Replace("## What's new", "").Replace("\r", "").Trim();
             if (notes.Length > 0)
             {

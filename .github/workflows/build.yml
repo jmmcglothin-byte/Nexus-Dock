@@ -8,12 +8,28 @@ on:
 permissions:
   contents: write
 
+# A push and a manual run of the same commit used to publish two releases in the same second, and GitHub then
+# picked the older number as "latest". Runs for one commit now go one at a time, and the second one stops early.
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
     steps:
+      - name: Skip if this commit already has a release
+        id: dupe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hits = gh api "repos/${{ github.repository }}/releases?per_page=10" --jq '[.[] | select(.body | contains("commit ${{ github.sha }}"))] | length'
+          if ([int]$hits -gt 0) { "skip=true" >> $env:GITHUB_OUTPUT; Write-Host "Already released; skipping." } else { "skip=false" >> $env:GITHUB_OUTPUT }
+
       # This repo uses SHA-256 object IDs, which actions/checkout doesn't support yet, so clone with git directly.
       - name: Check out
+        if: steps.dupe.outputs.skip != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -23,6 +39,7 @@ jobs:
 
       # Release notes: the commit titles since the previous build (shown in the dock's update alert).
       - name: Write release notes
+        if: steps.dupe.outputs.skip != 'true'
         shell: pwsh
         run: |
           $range = "-5"
@@ -35,19 +52,22 @@ jobs:
           }
           $lines = git log --no-merges --format="- %s" $range
           if (-not $lines) { $lines = git log -1 --format="- %s" }
-          $notes = "## What's new`n" + ($lines -join "`n") + "`n`nDownload **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**. If you already have Nexus Dock, it updates itself."
+          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`nDownload **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**. If you already have Nexus Dock, it updates itself."
           Set-Content -Path notes.md -Value $notes -Encoding utf8
           Get-Content notes.md
           exit 0
 
       - uses: actions/setup-dotnet@v4
+        if: steps.dupe.outputs.skip != 'true'
         with:
           dotnet-version: 8.0.x
 
       - name: Publish single-file exe
+        if: steps.dupe.outputs.skip != 'true'
         run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish -p:InformationalVersion=build-${{ github.run_number }}
 
       - name: Collect files
+        if: steps.dupe.outputs.skip != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -59,11 +79,13 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
+        if: steps.dupe.outputs.skip != 'true'
         with:
           name: NexusDock
           path: dist/*
 
       - name: Publish a release with the exe
+        if: steps.dupe.outputs.skip != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

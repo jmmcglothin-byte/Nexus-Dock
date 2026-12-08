@@ -47,14 +47,20 @@ namespace NexusDock.Services
         /// <summary>The newest release if it's newer than this copy, otherwise null. Throws if GitHub can't be reached.</summary>
         public static async Task<UpdateInfo> CheckAsync()
         {
-            using var resp = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            // Read the recent releases and take the highest build number, rather than trusting GitHub's "latest" label.
+            using var resp = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=15");
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
                 throw new InvalidOperationException("No public releases found. The Nexus-Dock repository on GitHub needs to be public for the updater to see it.");
             resp.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-            var r = doc.RootElement;
-            string tag = r.GetProperty("tag_name").GetString() ?? "";
-            if (!tag.StartsWith("build-") || !int.TryParse(tag.Substring(6), out int build)) return null;
+            JsonElement r = default;
+            int build = 0;
+            foreach (var rel in doc.RootElement.EnumerateArray())
+            {
+                if (rel.GetProperty("draft").GetBoolean() || rel.GetProperty("prerelease").GetBoolean()) continue;
+                string tag = rel.GetProperty("tag_name").GetString() ?? "";
+                if (tag.StartsWith("build-") && int.TryParse(tag.Substring(6), out int num) && num > build) { build = num; r = rel; }
+            }
             if (build <= CurrentBuild || CurrentBuild == 0) return null;
 
             var exe = r.GetProperty("assets").EnumerateArray()
@@ -63,7 +69,7 @@ namespace NexusDock.Services
             return new UpdateInfo
             {
                 Build = build,
-                Title = r.TryGetProperty("name", out var n) ? n.GetString() : tag,
+                Title = r.TryGetProperty("name", out var nm) ? nm.GetString() : $"build-{build}",
                 Notes = r.TryGetProperty("body", out var b) ? b.GetString() : "",
                 ExeUrl = exe.GetProperty("browser_download_url").GetString(),
                 ExeSize = exe.GetProperty("size").GetInt64(),
