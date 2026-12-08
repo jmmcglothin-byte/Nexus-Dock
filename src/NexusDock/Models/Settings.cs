@@ -112,6 +112,8 @@ namespace NexusDock.Models
         public string ActiveList { get; set; } = TopListId;
         public Dictionary<string, int> LaunchCounts { get; set; } = new Dictionary<string, int>();
         public List<string> HiddenFromTop { get; set; } = new List<string>();
+        /// <summary>Order you dragged Top used into (app keys). Empty = sorted by how often you use them.</summary>
+        public List<string> TopOrder { get; set; } = new List<string>();
         public bool Seeded { get; set; } = false;
         public int TopCount { get; set; } = 10;
 

@@ -117,7 +117,8 @@
             <Grid x:Name="ModApps" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="Drop apps here" Opacity="0.55" FontSize="12" Visibility="{Binding EmptyHint}"
                            VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,0" />
-                <ItemsControl x:Name="AppsList" ItemsSource="{Binding Apps}">
+                <ItemsControl x:Name="AppsList" ItemsSource="{Binding Apps}"
+                              PreviewMouseMove="Apps_PreviewMouseMove" PreviewMouseLeftButtonUp="Apps_PreviewLeftUp" LostMouseCapture="Apps_LostCapture">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
@@ -128,7 +129,7 @@
                             <Grid x:Name="Slot" Width="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
                                   Height="{Binding DataContext.SlotHeight, RelativeSource={RelativeSource AncestorType=Window}}"
                                   Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" Tag="{Binding}"
-                                  MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
+                                  PreviewMouseLeftButtonDown="App_PreviewLeftDown" MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
                                   MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
                                   DragOver="App_DragOver" Drop="App_Drop">
                                 <Grid.RenderTransform>

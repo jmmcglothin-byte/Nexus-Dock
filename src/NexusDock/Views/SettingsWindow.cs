@@ -278,6 +278,13 @@ namespace NexusDock.Views
             Toggle("Context-aware dock", S.ContextAware, v => { S.ContextAware = v; Changed(); },
                 "When an app from one of your lists is in front, the dock switches to that list, then goes back to yours afterwards. Click a tab yourself to override.");
             SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
+            if (S.TopOrder.Count > 0)
+            {
+                var resort = Ui.Button("Sort Top used by use again (forget the order I dragged)");
+                resort.HorizontalAlignment = HorizontalAlignment.Left;
+                resort.Click += (s, e) => { S.TopOrder.Clear(); Changed(true); Rebuild(); };
+                _root.Children.Add(resort);
+            }
             if (S.HiddenFromTop.Count > 0)
             {
                 var unhide = Ui.Button($"Show {S.HiddenFromTop.Count} removed app(s) in Top used again");

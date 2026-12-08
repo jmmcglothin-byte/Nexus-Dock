@@ -408,6 +408,9 @@ namespace NexusDock.Views
                     .Select(g => g.OrderByDescending(x => x.Count).First())
                     .OrderByDescending(x => x.Count)
                     .Take(S.TopCount)
+                    // Apps you've dragged into place keep that order; anything new goes after them, busiest first.
+                    .Select((x, i) => new { x.Path, Rank = TopRank(x.Path, i) })
+                    .OrderBy(x => x.Rank)
                     .Select(x => new AppEntry { Path = x.Path, Name = AppCatalog.DisplayName(x.Path) })
                     .ToList();
             }
@@ -433,6 +436,116 @@ namespace NexusDock.Views
             _ = RefreshRunningAsync();
             _lightsWereStreaming = true;
             RenderLights();
+        }
+
+        private int TopRank(string path, int byUse)
+        {
+            int i = S.TopOrder.IndexOf(AppCatalog.AppKey(path));
+            return i >= 0 ? i : 10000 + byUse;
+        }
+
+        // ---------- drag to rearrange ----------
+        // Press on an app and move it a few pixels: it follows the cursor along the dock and the others make room.
+        // Letting go saves the order (in your list, or as the Top used order) and doesn't launch anything.
+
+        private AppItemVM _dragApp;
+        private Point _dragFrom;
+        private bool _reordering, _suppressClick;
+
+        private void App_PreviewLeftDown(object sender, MouseButtonEventArgs e)
+        {
+            _suppressClick = false;
+            if (!(((FrameworkElement)sender).Tag is AppItemVM app)) return;
+            _dragApp = app;
+            _dragFrom = e.GetPosition(AppsList);
+        }
+
+        private void Apps_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (_dragApp == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { EndReorder(false); return; }
+            var pos = e.GetPosition(AppsList);
+            if (!_reordering)
+            {
+                if (Math.Abs(pos.X - _dragFrom.X) < 8 && Math.Abs(pos.Y - _dragFrom.Y) < 8) return;
+                _reordering = true;
+                CloseRecentPopup();
+                AppsList.CaptureMouse();
+                SetDragLook(_dragApp, true);
+            }
+            int from = VM.Apps.IndexOf(_dragApp);
+            int to = IndexAt(pos);
+            if (from >= 0 && to >= 0 && to != from)
+            {
+                VM.Apps.Move(from, to);
+                SetDragLook(_dragApp, true); // the container is reused after a move; keep it dimmed
+            }
+            e.Handled = true;
+        }
+
+        private void Apps_PreviewLeftUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_reordering) { e.Handled = true; _suppressClick = true; EndReorder(true); }
+            else _dragApp = null;
+        }
+
+        private void Apps_LostCapture(object sender, MouseEventArgs e)
+        {
+            if (_reordering) EndReorder(true);
+        }
+
+        private void EndReorder(bool save)
+        {
+            var app = _dragApp;
+            bool was = _reordering;
+            _dragApp = null; _reordering = false;
+            if (AppsList.IsMouseCaptured) AppsList.ReleaseMouseCapture();
+            if (!was || app == null) return;
+            SetDragLook(app, false);
+            for (int i = 0; i < VM.Apps.Count; i++) VM.Apps[i].Slot = i;
+            if (save) SaveAppOrder();
+            RenderLights();
+        }
+
+        private void SaveAppOrder()
+        {
+            var list = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList);
+            if (list != null)
+                list.Apps = VM.Apps.Select(a => a.Entry).ToList();
+            else if (S.ActiveList == Settings.TopListId)
+                S.TopOrder = VM.Apps.Select(a => AppCatalog.AppKey(a.Path)).ToList();
+            SaveSettings();
+        }
+
+        /// <summary>Which position the cursor is over, along the dock's direction.</summary>
+        private int IndexAt(Point pos)
+        {
+            int n = VM.Apps.Count;
+            if (n == 0) return -1;
+            var first = AppsList.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+            var last = AppsList.ItemContainerGenerator.ContainerFromIndex(n - 1) as FrameworkElement;
+            if (first == null || last == null) return -1;
+            Point a = first.TranslatePoint(new Point(0, 0), AppsList), b = last.TranslatePoint(new Point(0, 0), AppsList);
+            bool horizontal = n < 2 ? first.ActualWidth >= first.ActualHeight : Math.Abs(b.X - a.X) > Math.Abs(b.Y - a.Y);
+            for (int i = 0; i < n; i++)
+            {
+                if (!(AppsList.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement c)) continue;
+                var o = c.TranslatePoint(new Point(0, 0), AppsList);
+                double end = horizontal ? o.X + c.ActualWidth : o.Y + c.ActualHeight;
+                if ((horizontal ? pos.X : pos.Y) < end) return i;
+            }
+            return n - 1;
+        }
+
+        private void SetDragLook(AppItemVM app, bool dragging)
+        {
+            int i = VM.Apps.IndexOf(app);
+            if (i >= 0 && AppsList.ItemContainerGenerator.ContainerFromIndex(i) is UIElement c)
+            {
+                c.Opacity = dragging ? 0.55 : 1.0;
+                Panel.SetZIndex(c, dragging ? 1 : 0);
+            }
+            Cursor = dragging ? Cursors.SizeAll : null;
         }
 
         private int _iconRetryGen;
@@ -524,6 +637,7 @@ namespace NexusDock.Views
         private void App_LeftUp(object sender, MouseButtonEventArgs e)
         {
             if (!(((FrameworkElement)sender).Tag is AppItemVM app)) return;
+            if (_suppressClick) { _suppressClick = false; return; } // that press was a drag, not a click
             CloseRecentPopup();
             bool forceNew = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             if (!forceNew && app.IsRunning && AppCatalog.FocusExisting(app.ExePath)) return;

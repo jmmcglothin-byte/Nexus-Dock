@@ -77,6 +77,7 @@ namespace NexusDock.Services
             s.LaunchCounts ??= new System.Collections.Generic.Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             s.LaunchCounts = new System.Collections.Generic.Dictionary<string, int>(s.LaunchCounts, StringComparer.OrdinalIgnoreCase);
             s.HiddenFromTop ??= new System.Collections.Generic.List<string>();
+            s.TopOrder ??= new System.Collections.Generic.List<string>();
             foreach (var l in s.Lists)
             {
                 l.Apps ??= new System.Collections.Generic.List<AppEntry>();
