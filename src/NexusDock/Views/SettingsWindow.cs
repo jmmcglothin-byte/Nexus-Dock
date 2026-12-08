@@ -31,7 +31,7 @@ namespace NexusDock.Views
         public SettingsWindow(DockWindow dock)
         {
             _dock = dock;
-            Title = "Nexus Dock settings";
+            Title = "Nexus Dock settings · " + Log.BuildLabel;
             Width = 720;
             Height = 760;
             MinWidth = 600;

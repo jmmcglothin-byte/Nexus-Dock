@@ -5,6 +5,21 @@ namespace NexusDock.Services
 {
     public static class Log
     {
+        /// <summary>"Build 25" etc., stamped in by the GitHub build; "dev build" for local builds.</summary>
+        public static readonly string BuildLabel = ReadBuild();
+
+        private static string ReadBuild()
+        {
+            try
+            {
+                var attr = (System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                    typeof(Log).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+                string v = attr?.InformationalVersion?.Split('+')[0] ?? "";
+                return v.StartsWith("build-") ? "Build " + v.Substring(6) : "dev build";
+            }
+            catch { return "dev build"; }
+        }
+
         private static readonly object Gate = new object();
 
         public static string Folder

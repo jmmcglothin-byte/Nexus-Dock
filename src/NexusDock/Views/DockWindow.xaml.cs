@@ -1902,7 +1902,7 @@ namespace NexusDock.Views
             }
             catch (Exception ex) { Log.Error("Tray icon", ex); }
 
-            _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "Nexus Dock", Visible = true };
+            _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "Nexus Dock · " + Log.BuildLabel, Visible = true };
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(OpenSettings));
