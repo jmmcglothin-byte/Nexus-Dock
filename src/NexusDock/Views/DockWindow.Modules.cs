@@ -262,8 +262,11 @@ namespace NexusDock.Views
             };
             _editBanner.Loaded += (s, e) =>
             {
-                _editBanner.Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - _editBanner.ActualWidth) / 2;
-                _editBanner.Top = SystemParameters.WorkArea.Top + 16;
+                // Centre it at the top of the monitor the dock is on.
+                var wa = DockScreen().WorkingArea;
+                double k = Monitors.Scale(DockScreen());
+                Monitors.MoveTo(new System.Windows.Interop.WindowInteropHelper(_editBanner).Handle,
+                    (int)(wa.Left + (wa.Width - _editBanner.ActualWidth * k) / 2), (int)(wa.Top + 16 * k));
             };
             _editBanner.Show();
         }
@@ -415,11 +418,12 @@ namespace NexusDock.Views
             if (host == null || host == this) return PopupPlacement();
             try
             {
+                // Open towards the middle of whichever monitor the panel is on.
                 var c = target.PointToScreen(new Point(target.ActualWidth / 2, target.ActualHeight / 2));
-                var dip = PresentationSource.FromVisual(target).CompositionTarget.TransformFromDevice.Transform(c);
+                var b = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)c.X, (int)c.Y)).Bounds;
                 bool vertical = host is FloatingPanel fp && fp.Layout.Vertical;
-                if (vertical) return dip.X < SystemParameters.VirtualScreenWidth / 2 ? PlacementMode.Right : PlacementMode.Left;
-                return dip.Y > SystemParameters.VirtualScreenHeight / 2 ? PlacementMode.Top : PlacementMode.Bottom;
+                if (vertical) return c.X < b.Left + b.Width / 2 ? PlacementMode.Right : PlacementMode.Left;
+                return c.Y > b.Top + b.Height / 2 ? PlacementMode.Top : PlacementMode.Bottom;
             }
             catch { return PlacementMode.Top; }
         }

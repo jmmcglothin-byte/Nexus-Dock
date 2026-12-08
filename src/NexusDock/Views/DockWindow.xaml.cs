@@ -75,6 +75,7 @@ namespace NexusDock.Views
             DataContext = VM;
             InitModules();
             StartUpdateChecks();
+            InitMonitors();
 
             SourceInitialized += OnSourceInitialized;
             Loaded += (s, e) => { Reposition(); ApplyModuleLayout(); };
@@ -212,11 +213,13 @@ namespace NexusDock.Views
 
         private void Reposition()
         {
-            if (!IsLoaded) return;
-            bool fullScreenArea = S.AutoHideTaskbar;
-            Rect area = fullScreenArea
-                ? new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)
-                : SystemParameters.WorkArea;
+            if (!IsLoaded || _hwnd == IntPtr.Zero) return;
+            // Work in the chosen monitor's real pixels, then convert with that monitor's own scaling, so the dock lands
+            // in the right place on any monitor, including ones set to a different scale than the main one.
+            var screen = DockScreen();
+            double k = Monitors.Scale(screen);
+            var px = S.AutoHideTaskbar ? screen.Bounds : screen.WorkingArea;
+            Rect area = new Rect(px.Left / k, px.Top / k, px.Width / k, px.Height / k); // in this monitor's DIPs
             const double margin = 8;
 
             // Shrink the whole dock if it's longer than the screen edge it sits on (lots of apps, vertical on 1080p, etc.).
@@ -235,16 +238,65 @@ namespace NexusDock.Views
             }
             place:
 
+            double w = ActualWidth * k, h = ActualHeight * k, m = margin * k;
+            double x, y;
             if (!S.Vertical)
             {
-                Left = area.Left + (area.Width - ActualWidth) / 2;
-                Top = S.HorizontalEdge == "Top" ? area.Top + margin : area.Bottom - ActualHeight - margin;
+                x = px.Left + (px.Width - w) / 2;
+                y = S.HorizontalEdge == "Top" ? px.Top + m : px.Bottom - h - m;
             }
             else
             {
-                Top = area.Top + (area.Height - ActualHeight) / 2;
-                Left = S.VerticalEdge == "Right" ? area.Right - ActualWidth - margin : area.Left + margin;
+                y = px.Top + (px.Height - h) / 2;
+                x = S.VerticalEdge == "Right" ? px.Right - w - m : px.Left + m;
             }
+            // Moving onto a monitor with different scaling makes Windows resize the dock; SizeChanged then runs this again.
+            Monitors.MoveTo(_hwnd, (int)Math.Round(x), (int)Math.Round(y));
+        }
+
+        // ---------- multiple monitors ----------
+
+        private System.Windows.Forms.Screen _followScreen, _followCandidate;
+        private int _followTicks;
+        private DispatcherTimer _followTimer;
+
+        private System.Windows.Forms.Screen DockScreen() => Monitors.Resolve(S.DockMonitor, _followScreen);
+
+        /// <summary>Starts or stops "follow the mouse" and listens for monitors being plugged in, unplugged or rearranged.</summary>
+        private void InitMonitors()
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
+            _followTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _followTimer.Tick += (s, e) =>
+            {
+                if (S.DockMonitor != Monitors.FollowMouse || _editMode) return;
+                var under = Monitors.UnderCursor();
+                if (_followScreen != null && under.DeviceName == _followScreen.DeviceName) { _followTicks = 0; return; }
+                // Only move once the mouse has stayed on the other monitor for a moment, so passing through doesn't drag the dock along.
+                if (_followCandidate?.DeviceName == under.DeviceName) _followTicks++; else { _followCandidate = under; _followTicks = 1; }
+                if (_followTicks >= 2) { _followScreen = under; _followTicks = 0; Reposition(); }
+            };
+            ApplyMonitorChoice();
+        }
+
+        public void ApplyMonitorChoice()
+        {
+            _followScreen = S.DockMonitor == Monitors.FollowMouse ? Monitors.UnderCursor() : null;
+            if (S.DockMonitor == Monitors.FollowMouse) _followTimer?.Start(); else _followTimer?.Stop();
+            _scaleDirty = true;
+            Reposition();
+        }
+
+        private void OnDisplaysChanged(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                Log.Info("Displays changed: " + string.Join(", ", Monitors.Choices().Select(c => c.label)));
+                if (_followScreen != null) _followScreen = Monitors.UnderCursor();
+                _scaleDirty = true;
+                Reposition();
+                foreach (var f in _floats.Values) if (f.IsVisible) f.PlaceOnScreen();
+            }), DispatcherPriority.Background);
         }
 
         private double _fitScale = 1.0;
@@ -1924,6 +1976,7 @@ namespace NexusDock.Views
 
         public void Cleanup()
         {
+            try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; } catch { }
             try { _taskbar.Restore(); } catch { }
             try { _srgb.Stop(); } catch { }
             try { _downloads.Dispose(); } catch { }

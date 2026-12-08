@@ -61,6 +61,8 @@ namespace NexusDock.Models
         public bool Vertical { get; set; } = false;
         public string HorizontalEdge { get; set; } = "Bottom"; // Bottom | Top
         public string VerticalEdge { get; set; } = "Left";     // Left | Right
+        /// <summary>Monitor for the main dock: "" = main monitor, "follow" = wherever the mouse is, else a device name like \\.\DISPLAY2.</summary>
+        public string DockMonitor { get; set; } = "";
         public bool EdgeGlow { get; set; } = true;        // kept so old settings files still load
         public string NeonMode { get; set; } = "Comet";  // Off | Solid | Comet | Flow | Rainbow
         public double NeonSpeed { get; set; } = 1.0;     // 0.3 .. 3

@@ -110,6 +110,13 @@ namespace NexusDock.Views
             double x0 = SystemParameters.VirtualScreenLeft, y0 = SystemParameters.VirtualScreenTop;
             Left = Math.Clamp(Layout.X, x0, Math.Max(x0, x0 + w - Math.Max(ActualWidth, 40)));
             Top = Math.Clamp(Layout.Y, y0, Math.Max(y0, y0 + h - Math.Max(ActualHeight, 40)));
+            // The box above spans all monitors; make sure the panel is actually on one of them.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (Handle == IntPtr.Zero) return;
+                NexusDock.Services.Monitors.KeepOnScreen(Handle);
+                Layout.X = Left; Layout.Y = Top;
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         // ---------- edit mode: grip to move, rotate and dissolve ----------

@@ -209,6 +209,17 @@ namespace NexusDock.Views
             layoutButtons.Children.Add(edit);
             layoutButtons.Children.Add(resetLayout);
             _root.Children.Add(layoutButtons);
+
+            var monitors = Monitors.Choices();
+            var ids = new System.Collections.Generic.List<string> { Monitors.Primary, Monitors.FollowMouse };
+            ids.AddRange(monitors.Select(m => m.id));
+            string current = ids.Contains(S.DockMonitor) ? S.DockMonitor : Monitors.Primary;
+            Pills("Show the main dock on", ids.ToArray(), current, v => { S.DockMonitor = v; _dock.SaveSettings(); _dock.ApplyMonitorChoice(); },
+                v => v == Monitors.Primary ? "Main monitor" : v == Monitors.FollowMouse ? "Follow the mouse"
+                    : monitors.First(m => m.id == v).label);
+            Hint(monitors.Count > 1
+                ? $"{monitors.Count} monitors found. \"Follow the mouse\" moves the dock to whichever monitor you're using. Floating panels can sit on any monitor: detach a module in edit mode and drag it there."
+                : "Only one monitor is connected right now. Plug in another and it shows up here.");
             if (S.HiddenModules.Count > 0)
             {
                 Hint("Hidden modules:");
