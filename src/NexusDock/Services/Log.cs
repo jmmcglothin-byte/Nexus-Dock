@@ -12,7 +12,7 @@ namespace NexusDock.Services
             try
             {
                 using var me = System.Diagnostics.Process.GetCurrentProcess();
-                string line = "Dock " + Mb(me.PrivateMemorySize64);
+                string line = "Dock " + Mb(me.PrivateMemorySize64) + " (.NET heap " + Mb(GC.GetGCMemoryInfo().HeapSizeBytes) + ")";
                 foreach (var p in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
                 {
                     using (p)

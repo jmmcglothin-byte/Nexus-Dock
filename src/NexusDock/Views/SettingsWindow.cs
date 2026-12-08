@@ -273,6 +273,44 @@ namespace NexusDock.Views
                 else taskButton.Content = "Couldn't set that up. Try again?";
             };
             _root.Children.Add(taskButton);
+
+            // CPU temperatures now go through the PawnIO driver (Windows blocks the old one).
+            if (!SensorHost.PawnIoInstalled() || _dock.LastSensors?.CpuNeedsPawnIo == true)
+            {
+                Hint("CPU temperature needs PawnIO, a free signed driver that LibreHardwareMonitor (which the dock uses for temperatures) now reads the CPU through. Windows Defender blocks the driver it used before. GPU and RAM readings don't need it.");
+                var pawn = Ui.Button("Install PawnIO");
+                pawn.HorizontalAlignment = HorizontalAlignment.Left;
+                pawn.Click += async (s, e) =>
+                {
+                    pawn.IsEnabled = false;
+                    pawn.Content = "Installing… approve the Windows prompt";
+                    int code = await System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            using var p = Process.Start(new ProcessStartInfo("winget",
+                                "install --id namazso.PawnIO --exact --accept-source-agreements --accept-package-agreements") { UseShellExecute = true });
+                            p.WaitForExit();
+                            return p.ExitCode;
+                        }
+                        catch { return -1; }
+                    });
+                    if (code == -1)
+                    {
+                        // No winget on this PC: open the official download page instead.
+                        Process.Start(new ProcessStartInfo("https://pawnio.eu") { UseShellExecute = true });
+                        pawn.Content = "Opened the PawnIO download page";
+                    }
+                    else if (SensorHost.PawnIoInstalled())
+                        pawn.Content = "PawnIO installed ✓ CPU temperature appears within about 15 seconds";
+                    else
+                    {
+                        pawn.Content = "Install didn't finish. Try again?";
+                        pawn.IsEnabled = true;
+                    }
+                };
+                _root.Children.Add(pawn);
+            }
             Hint("CPU and GPU temperatures need admin rights, so a small helper runs elevated. Approve it once here and Windows won't ask again.");
             Toggle("Thermal alerts", S.AlertsEnabled, v => { S.AlertsEnabled = v; Changed(); });
             SliderRow("CPU alert at", 60, 100, S.CpuLimit, v => $"{v:0}°C", v => { S.CpuLimit = Math.Round(v); Changed(); });

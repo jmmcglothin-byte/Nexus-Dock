@@ -27,6 +27,8 @@ namespace NexusDock.Services
         public double? RamTemp { get; set; }
         public string CpuName { get; set; }
         public string GpuName { get; set; }
+        /// <summary>True when there's a CPU but no temperature because the PawnIO driver isn't installed.</summary>
+        public bool CpuNeedsPawnIo { get; set; }
     }
 
     /// <summary>Runs in the elevated helper process (NexusDock.exe --sensors).</summary>
@@ -50,9 +52,10 @@ namespace NexusDock.Services
         {
             Log.Info("Sensor helper starting");
             UpdateService.RememberExe();
-            var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
-            try { computer.Open(); }
-            catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
+            Computer computer = OpenComputer();
+            bool pawnAtOpen = PawnIoInstalled();
+            bool logged = false;
+            DateTime lastPawnCheck = DateTime.Now;
 
             var visitor = new UpdateVisitor();
             DateTime lastDockSeen = DateTime.Now;
@@ -99,8 +102,24 @@ namespace NexusDock.Services
                     while (server.IsConnected && !UpdateService.ExeReplaced())
                     {
                         computer.Accept(visitor);
-                        writer.WriteLine(JsonSerializer.Serialize(Read(computer)));
+                        var data = Read(computer);
+                        if (!logged) { logged = true; LogInventory(computer, data, pawnAtOpen); }
+                        writer.WriteLine(JsonSerializer.Serialize(data));
                         Thread.Sleep(1000);
+
+                        // PawnIO was just installed: reopen the sensors so the CPU temperature appears without a restart.
+                        if (!pawnAtOpen && (DateTime.Now - lastPawnCheck).TotalSeconds > 10)
+                        {
+                            lastPawnCheck = DateTime.Now;
+                            if (PawnIoInstalled())
+                            {
+                                Log.Info("PawnIO is now installed; reopening sensors");
+                                try { computer.Close(); } catch { }
+                                computer = OpenComputer();
+                                pawnAtOpen = true;
+                                logged = false;
+                            }
+                        }
                     }
                 }
                 catch (IOException) { /* dock disconnected */ }
@@ -112,6 +131,47 @@ namespace NexusDock.Services
         }
 
         public const string DockMutexName = "Local\\NexusDock_Dock";
+
+        private static Computer OpenComputer()
+        {
+            var c = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
+            try { c.Open(); }
+            catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
+            return c;
+        }
+
+        /// <summary>LibreHardwareMonitor reads CPU temperatures through the PawnIO driver (Windows now blocks the
+        /// old WinRing0 driver). It's a separate install; this checks whether its driver service exists.</summary>
+        public static bool PawnIoInstalled()
+        {
+            try
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO");
+                return k != null;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>One line per device with its temperature sensors, so a missing reading can be traced from the log.</summary>
+        private static void LogInventory(Computer computer, SensorData d, bool pawn)
+        {
+            try
+            {
+                Log.Info($"Sensors: PawnIO {(pawn ? "installed" : "not installed")}; CPU {d.CpuName ?? "none"} {Fmt(d.CpuTemp)}, GPU {d.GpuName ?? "none"} {Fmt(d.GpuTemp)}, RAM {Fmt(d.RamTemp)}");
+                foreach (var h in computer.Hardware)
+                {
+                    var temps = AllSensors(h).Where(s => s.SensorType == SensorType.Temperature)
+                        .Select(s => $"{s.Name}={(s.Value.HasValue ? s.Value.Value.ToString("0.#") : "null")}").ToList();
+                    if (temps.Count > 0) Log.Info($"  {h.HardwareType} {h.Name}: {string.Join(", ", temps.Take(12))}");
+                }
+            }
+            catch (Exception ex) { Log.Error("Sensor inventory", ex); }
+        }
+
+        private static string Fmt(double? t) => t.HasValue ? $"{t:0}°C" : "no reading";
+
+        /// <summary>A believable temperature: without its driver LibreHardwareMonitor can report 0.</summary>
+        private static bool Real(ISensor s) => s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value > 1 && s.Value < 150;
 
         private static bool DockIsRunning()
         {
@@ -144,12 +204,13 @@ namespace NexusDock.Services
             if (cpu != null)
             {
                 d.CpuName = cpu.Name;
-                var temps = AllSensors(cpu).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                var temps = AllSensors(cpu).Where(Real).ToList();
                 var pick = temps.FirstOrDefault(s => s.Name.Equals("CPU Package", StringComparison.OrdinalIgnoreCase))
                         ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
                         ?? temps.FirstOrDefault(s => s.Name.Contains("Core Average", StringComparison.OrdinalIgnoreCase))
                         ?? temps.OrderByDescending(s => s.Value).FirstOrDefault();
                 d.CpuTemp = pick?.Value;
+                d.CpuNeedsPawnIo = d.CpuTemp == null && !PawnIoInstalled();
                 d.CpuLoad = AllSensors(cpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "CPU Total")?.Value;
                 var clocks = AllSensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && s.Value > 0).ToList();
                 if (clocks.Count > 0) d.CpuClockGhz = clocks.Average(s => s.Value.Value) / 1000.0;
@@ -158,7 +219,7 @@ namespace NexusDock.Services
             if (gpu != null)
             {
                 d.GpuName = gpu.Name;
-                var temps = AllSensors(gpu).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                var temps = AllSensors(gpu).Where(Real).ToList();
                 d.GpuTemp = (temps.FirstOrDefault(s => s.Name == "GPU Core") ?? temps.FirstOrDefault())?.Value;
                 d.GpuLoad = AllSensors(gpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core")?.Value;
             }
@@ -172,14 +233,14 @@ namespace NexusDock.Services
                 d.RamUsedGb = used;
                 if (used.HasValue && avail.HasValue) d.RamTotalGb = used + avail;
                 // DIMM temperature sensors only exist on modules with a thermal sensor (most DDR5).
-                var dimm = all.Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                var dimm = all.Where(Real).ToList();
                 if (dimm.Count > 0) d.RamTemp = dimm.Max(s => s.Value.Value);
             }
             // Some LHM versions expose DIMMs as separate memory devices.
             if (d.RamTemp == null)
             {
                 var dimmTemps = computer.Hardware.Where(h => h.HardwareType == HardwareType.Memory)
-                    .SelectMany(h => AllSensors(h)).Where(s => s.SensorType == SensorType.Temperature && s.Value.HasValue).ToList();
+                    .SelectMany(h => AllSensors(h)).Where(Real).ToList();
                 if (dimmTemps.Count > 0) d.RamTemp = dimmTemps.Max(s => s.Value.Value);
             }
             return d;

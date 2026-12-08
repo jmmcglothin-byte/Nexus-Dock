@@ -1029,7 +1029,13 @@ namespace NexusDock.Views
             UpdateGauge(VM.Cpu, d.CpuTemp, d.CpuTemp.HasValue ? d.CpuTemp.Value / 100 : (d.CpuLoad ?? 0) / 100,
                 d.CpuTemp.HasValue ? $"{d.CpuTemp:0}°" : "--", S.CpuLimit,
                 $"{d.CpuName ?? "CPU"}\nTemperature: {Fmt(d.CpuTemp, "°C")}   Load: {Fmt(d.CpuLoad, "%")}" +
-                (d.CpuClockGhz.HasValue ? $"   {d.CpuClockGhz:0.0} GHz" : ""));
+                (d.CpuClockGhz.HasValue ? $"   {d.CpuClockGhz:0.0} GHz" : "") +
+                (d.CpuNeedsPawnIo ? "\nThe CPU temperature needs the free PawnIO driver: Settings › Gauges › Install PawnIO" : ""));
+            if (d.CpuNeedsPawnIo && !_pawnNoticeShown)
+            {
+                _pawnNoticeShown = true;
+                Notify("CPU temperature needs the free PawnIO driver. Install it from Settings › Gauges.");
+            }
 
             UpdateGauge(VM.Gpu, d.GpuTemp, (d.GpuTemp ?? 0) / 100,
                 d.GpuTemp.HasValue ? $"{d.GpuTemp:0}°" : "--", S.GpuLimit,
@@ -1250,6 +1256,8 @@ namespace NexusDock.Views
         }
 
         public string SensorStatus => _sensors.HelperConnected ? "Connected" : _helperStatus;
+        public SensorData LastSensors => _last;
+        private bool _pawnNoticeShown;
         public bool SignalRgbStreaming => _srgb.IsStreaming;
 
         // =====================================================================
