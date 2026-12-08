@@ -114,10 +114,10 @@ namespace NexusDock.Services
                         {
                             lastTrim = DateTime.Now;
                             NoHistory(computer);
-                            using var me = System.Diagnostics.Process.GetCurrentProcess();
-                            if (me.PrivateMemorySize64 > 220L * 1048576)
+                            using var self = System.Diagnostics.Process.GetCurrentProcess();
+                            if (self.PrivateMemorySize64 > 220L * 1048576)
                             {
-                                Log.Info($"Sensor helper at {me.PrivateMemorySize64 / 1048576} MB; reopening sensors");
+                                Log.Info($"Sensor helper at {self.PrivateMemorySize64 / 1048576} MB; reopening sensors");
                                 try { computer.Close(); } catch { }
                                 computer = OpenComputer();
                                 GC.Collect(2, GCCollectionMode.Aggressive, true, true);
