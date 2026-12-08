@@ -24,7 +24,13 @@ namespace NexusDock.Views
 
             // Memory use in the log: once after start-up settles, then every 10 minutes.
             var mem = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
-            mem.Tick += (s, e) => { mem.Interval = TimeSpan.FromMinutes(10); Log.Info("Memory: " + Log.MemoryLine()); };
+            bool first = true;
+            mem.Tick += (s, e) =>
+            {
+                mem.Interval = TimeSpan.FromMinutes(10);
+                Log.Info("Memory: " + Log.MemoryLine());
+                if (first) { first = false; Log.LogMemoryBreakdown(); }
+            };
             mem.Start();
         }
 

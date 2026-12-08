@@ -53,6 +53,7 @@ namespace NexusDock.Services
             Log.Info("Sensor helper starting");
             UpdateService.RememberExe();
             Computer computer = OpenComputer();
+            DateTime lastTrim = DateTime.Now;
             bool pawnAtOpen = PawnIoInstalled();
             bool logged = false;
             DateTime lastPawnCheck = DateTime.Now;
@@ -107,6 +108,22 @@ namespace NexusDock.Services
                         writer.WriteLine(JsonSerializer.Serialize(data));
                         Thread.Sleep(1000);
 
+                        // New sensors can appear later (a GPU waking up), so switch history off again now and then.
+                        // If memory still climbs past a sane size, start the sensor library over.
+                        if ((DateTime.Now - lastTrim).TotalMinutes >= 10)
+                        {
+                            lastTrim = DateTime.Now;
+                            NoHistory(computer);
+                            using var me = System.Diagnostics.Process.GetCurrentProcess();
+                            if (me.PrivateMemorySize64 > 220L * 1048576)
+                            {
+                                Log.Info($"Sensor helper at {me.PrivateMemorySize64 / 1048576} MB; reopening sensors");
+                                try { computer.Close(); } catch { }
+                                computer = OpenComputer();
+                                GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+                            }
+                        }
+
                         // PawnIO was just installed: reopen the sensors so the CPU temperature appears without a restart.
                         if (!pawnAtOpen && (DateTime.Now - lastPawnCheck).TotalSeconds > 10)
                         {
@@ -137,7 +154,25 @@ namespace NexusDock.Services
             var c = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
             try { c.Open(); }
             catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
+            NoHistory(c);
             return c;
+        }
+
+        /// <summary>LibreHardwareMonitor keeps a history of every reading (a day's worth by default) for every sensor,
+        /// for its own graphs. The dock only needs the current value, so turn that history off: it was the helper's
+        /// slow memory climb.</summary>
+        private static void NoHistory(Computer c)
+        {
+            try
+            {
+                foreach (var h in c.Hardware)
+                    foreach (var s in AllSensors(h))
+                    {
+                        s.ValuesTimeWindow = TimeSpan.Zero;
+                        s.ResetMin(); s.ResetMax();
+                    }
+            }
+            catch (Exception ex) { Log.Error("Sensor history", ex); }
         }
 
         /// <summary>LibreHardwareMonitor reads CPU temperatures through the PawnIO driver (Windows now blocks the

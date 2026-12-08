@@ -1252,6 +1252,7 @@ namespace NexusDock.Views
         {
             if (_settingsWindow != null && _settingsWindow.IsLoaded) { _settingsWindow.Activate(); return; }
             _settingsWindow = new SettingsWindow(this);
+            _settingsWindow.Closed += (s, e) => _settingsWindow = null; // let the closed window's memory go
             _settingsWindow.Show();
         }
 

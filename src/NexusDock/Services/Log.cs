@@ -1,10 +1,29 @@
 using System;
+using System.Linq;
 using System.IO;
 
 namespace NexusDock.Services
 {
     public static class Log
     {
+        /// <summary>Once per run: which big native pieces are loaded (graphics driver, WinRT, etc.) and how many
+        /// windows exist, so memory can be traced to a cause instead of guessed.</summary>
+        public static void LogMemoryBreakdown()
+        {
+            try
+            {
+                using var me = System.Diagnostics.Process.GetCurrentProcess();
+                var mods = me.Modules.Cast<System.Diagnostics.ProcessModule>()
+                    .Select(m => (name: m.ModuleName, mb: m.ModuleMemorySize / 1048576.0))
+                    .OrderByDescending(m => m.mb).Take(12)
+                    .Select(m => $"{m.name} {m.mb:0.#}");
+                int windows = System.Windows.Application.Current?.Windows.Count ?? 0;
+                Info($"Memory breakdown: {me.Modules.Count} modules, {windows} windows, {me.Threads.Count} threads, " +
+                     $"render tier {System.Windows.Media.RenderCapability.Tier >> 16}; largest modules (MB): {string.Join(", ", mods)}");
+            }
+            catch (Exception ex) { Error("Memory breakdown", ex); }
+        }
+
         /// <summary>"Dock 74 MB · sensor helper 38 MB" (private memory, the figure Task Manager's Memory column shows).</summary>
         public static string MemoryLine()
         {
