@@ -345,9 +345,9 @@ namespace NexusDock.Views
             VM.PowerVisibility = S.ShowPower ? Visibility.Visible : Visibility.Collapsed;
             VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
             if (!S.ShowRunningApps) { VM.RunningApps.Clear(); VM.RunningVisibility = Visibility.Collapsed; }
+            else _ = RefreshRunningAppsAsync();
             _neonStaticPainted = false; // repaint once with the new colours, then let the loop stop if nothing moves
             EnsureRenderLoop();
-            else _ = RefreshRunningAppsAsync();
             _scaleDirty = true; // re-apply the dock size
             bool neonOn = S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge);
             NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
