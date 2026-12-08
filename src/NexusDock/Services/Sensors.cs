@@ -54,6 +54,7 @@ namespace NexusDock.Services
             UpdateService.RememberExe();
             Computer computer = OpenComputer();
             DateTime lastTrim = DateTime.Now;
+            bool firstReport = true;
             bool pawnAtOpen = PawnIoInstalled();
             bool logged = false;
             DateTime lastPawnCheck = DateTime.Now;
@@ -114,6 +115,7 @@ namespace NexusDock.Services
                         {
                             lastTrim = DateTime.Now;
                             NoHistory(computer);
+                            TrimAndReport(ref firstReport);
                             using var self = System.Diagnostics.Process.GetCurrentProcess();
                             if (self.PrivateMemorySize64 > 220L * 1048576)
                             {
@@ -148,6 +150,28 @@ namespace NexusDock.Services
         }
 
         public const string DockMutexName = "Local\\NexusDock_Dock";
+
+        /// <summary>Every 10 minutes: memory before and after a full clean-up of the helper's own data, so the log
+        /// shows how much of its size is reclaimable garbage and how much is the hardware libraries themselves.</summary>
+        private static void TrimAndReport(ref bool first)
+        {
+            try
+            {
+                static long Private() { using var p = System.Diagnostics.Process.GetCurrentProcess(); return p.PrivateMemorySize64 / 1048576; }
+                long before = Private();
+                long heapBefore = GC.GetGCMemoryInfo().HeapSizeBytes / 1048576;
+                long committedBefore = GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576;
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+                GC.WaitForPendingFinalizers();
+                long after = Private();
+                var info = GC.GetGCMemoryInfo();
+                Log.Info($"Helper memory: {before} MB -> {after} MB after clean-up (.NET heap {heapBefore} -> {info.HeapSizeBytes / 1048576} MB, " +
+                         $"committed {committedBefore} -> {info.TotalCommittedBytes / 1048576} MB)");
+                if (first) { first = false; Log.LogMemoryBreakdown(); }
+            }
+            catch (Exception ex) { Log.Error("Helper memory report", ex); }
+        }
 
         private static Computer OpenComputer()
         {
