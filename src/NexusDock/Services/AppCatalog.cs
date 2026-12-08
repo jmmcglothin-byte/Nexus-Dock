@@ -116,6 +116,22 @@ namespace NexusDock.Services
         /// <summary>Forgets cached icons (used when Explorer restarts and its icon cache is rebuilt).</summary>
         public static void ClearIconCache() { IconCache.Clear(); LinkCache.Clear(); _genericIndex = -2; }
 
+        /// <summary>Windows hands out 256-pixel icons (256 KB each in memory). The dock never draws them bigger than
+        /// about 128 pixels, so keep a 128-pixel copy (64 KB) and let the big one go.</summary>
+        private static BitmapSource Shrink(BitmapSource src)
+        {
+            const int max = 128;
+            BitmapSource result = src;
+            if (src.PixelWidth > max)
+            {
+                double k = (double)max / src.PixelWidth;
+                var scaled = new TransformedBitmap(src, new ScaleTransform(k, k));
+                result = new WriteableBitmap(scaled); // a standalone copy, so the 256-pixel original can be freed
+            }
+            result.Freeze();
+            return result;
+        }
+
         /// <summary>True when every pixel is transparent: what the shell hands back before it has finished starting.</summary>
         private static bool IsBlank(BitmapSource src)
         {
@@ -153,7 +169,7 @@ namespace NexusDock.Services
                     if (ico != null)
                     {
                         var src = Imaging.CreateBitmapSourceFromHIcon(ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        if (!IsBlank(src)) { src.Freeze(); return src; }
+                        if (!IsBlank(src)) return Shrink(src);
                     }
                 }
                 catch { }
@@ -207,8 +223,7 @@ namespace NexusDock.Services
                 {
                     var src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                     if (IsBlank(src)) return null;
-                    src.Freeze();
-                    return src;
+                    return Shrink(src);
                 }
                 finally { Native.DestroyIcon(hIcon); }
             }

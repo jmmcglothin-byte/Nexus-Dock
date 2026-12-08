@@ -12,6 +12,8 @@ namespace NexusDock.Services
     public class UpdateInfo
     {
         public int Build { get; set; }
+        /// <summary>"40.2" from the release title "Nexus Dock 40.2"; older releases give "build 39".</summary>
+        public string Version { get; set; }
         public string Title { get; set; }
         public string Notes { get; set; }
         public string ExeUrl { get; set; }
@@ -41,8 +43,7 @@ namespace NexusDock.Services
         }
 
         /// <summary>This copy's build number, or 0 for a local/dev build (which never offers updates).</summary>
-        public static int CurrentBuild =>
-            Log.BuildLabel.StartsWith("Build ") && int.TryParse(Log.BuildLabel.Substring(6), out int n) ? n : 0;
+        public static int CurrentBuild { get { _ = Log.BuildLabel; return Log.BuildNumber; } }
 
         /// <summary>The newest release if it's newer than this copy, otherwise null. Throws if GitHub can't be reached.</summary>
         public static async Task<UpdateInfo> CheckAsync()
@@ -70,6 +71,8 @@ namespace NexusDock.Services
             {
                 Build = build,
                 Title = r.TryGetProperty("name", out var nm) ? nm.GetString() : $"build-{build}",
+                Version = r.TryGetProperty("name", out var vn) && (vn.GetString() ?? "").StartsWith("Nexus Dock ")
+                    ? vn.GetString().Substring("Nexus Dock ".Length) : $"build {build}",
                 Notes = r.TryGetProperty("body", out var b) ? b.GetString() : "",
                 ExeUrl = exe.GetProperty("browser_download_url").GetString(),
                 ExeSize = exe.GetProperty("size").GetInt64(),

@@ -14,7 +14,18 @@ namespace NexusDock.Services
     /// </summary>
     public sealed class ContextWatcher
     {
-        private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        // Windows tells us when the active window changes; the timer only runs briefly after that, to apply the
+        // short delay that stops the dock flickering while you alt-tab through windows.
+        private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        private DateTime _activeUntil;
+        private IntPtr _hook;
+        private WinEventProc _hookProc;
+        private delegate void WinEventProc(IntPtr hook, uint evt, IntPtr hwnd, int obj, int child, uint thread, uint time);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
+        private const uint EVENT_SYSTEM_FOREGROUND = 0x0003, WINEVENT_OUTOFCONTEXT = 0x0000, WINEVENT_SKIPOWNPROCESS = 0x0002;
         private readonly Func<Settings> _settings;
         private readonly Func<IntPtr[]> _ownWindows;
         private string _lastExe;
@@ -28,10 +39,39 @@ namespace NexusDock.Services
         {
             _settings = settings;
             _ownWindows = ownWindows;
-            _timer.Tick += (s, e) => Check();
+            _timer.Tick += (s, e) =>
+            {
+                Check();
+                if (DateTime.Now > _activeUntil) _timer.Stop(); // the 0.7 s settle delay fits well inside this window
+            };
         }
 
-        public void SetEnabled(bool on) { if (on) _timer.Start(); else { _timer.Stop(); _lastExe = null; } }
+        public void SetEnabled(bool on)
+        {
+            if (on)
+            {
+                if (_hook == IntPtr.Zero)
+                {
+                    _hookProc = (h, evt, hwnd, obj, child, thread, time) => Wake();
+                    _hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _hookProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                }
+                Wake();
+            }
+            else
+            {
+                if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+                _timer.Stop();
+                _lastExe = null;
+            }
+        }
+
+        /// <summary>A different window came to the front: look at it for the next couple of seconds.</summary>
+        private void Wake()
+        {
+            _activeUntil = DateTime.Now.AddSeconds(2);
+            if (!_timer.IsEnabled) _timer.Start();
+            Check();
+        }
 
         /// <summary>The user clicked a tab: keep their choice until a different app comes to the front.</summary>
         public void UserChoseList() => _suppressFor = _lastExe;

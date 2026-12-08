@@ -333,6 +333,8 @@ namespace NexusDock.Views
             ModulePlacement(ModuleIds.Running);
             Toggle("Running apps section", S.ShowRunningApps, v => { S.ShowRunningApps = v; Changed(); },
                 "Apps you have open, like the taskbar. Click to open, right-click to close or pin.");
+            Toggle("Window previews on hover", S.ShowWindowPreviews, v => { S.ShowWindowPreviews = v; Changed(); },
+                "Hover an open app, here or in your lists, to see live thumbnails of its windows. Click one to switch to it, or × to close it.");
             Toggle("Also show background apps", S.RunningShowBackground, v => { S.RunningShowBackground = v; Changed(); },
                 "Adds apps that are running with no open window, such as Discord, Steam or SignalRGB minimized to the tray. They show slightly dimmed.");
         }
@@ -467,7 +469,8 @@ namespace NexusDock.Views
             Section("Updates");
             _root.Children.Add(new TextBlock
             {
-                Text = UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel}." : "This is a local test build, so it doesn't update itself.",
+                Text = (UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel} (build {Log.BuildNumber})." : "This is a local test build, so it doesn't update itself.")
+                    + "\nMemory right now: " + Log.MemoryLine(),
                 Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap
             });
             Toggle("Check for updates automatically", S.AutoUpdateCheck, v => { S.AutoUpdateCheck = v; Changed(); },
@@ -481,7 +484,7 @@ namespace NexusDock.Views
             _root.Children.Add(row);
             if (S.SkippedBuild > 0)
             {
-                var unskip = Ui.Button($"Offer build {S.SkippedBuild} again (you skipped it)");
+                var unskip = Ui.Button($"Offer the update you skipped again (build {S.SkippedBuild})");
                 unskip.HorizontalAlignment = HorizontalAlignment.Left;
                 unskip.Click += (s, e) => { S.SkippedBuild = 0; Changed(); Rebuild(); };
                 _root.Children.Add(unskip);

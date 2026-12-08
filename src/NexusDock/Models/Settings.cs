@@ -76,6 +76,8 @@ namespace NexusDock.Models
         public bool ShowRunningApps { get; set; } = true;
         /// <summary>Also list apps running in the background with no open window (tray apps like Discord or Steam when closed to tray).</summary>
         public bool RunningShowBackground { get; set; } = false;
+        /// <summary>Live thumbnails of an app's open windows when you hover it (pinned or running).</summary>
+        public bool ShowWindowPreviews { get; set; } = true;
         public bool ShowTaskManager { get; set; } = true;
         public bool ShowPower { get; set; } = false;
         public bool ShowStart { get; set; } = true;

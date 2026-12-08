@@ -57,6 +57,12 @@ jobs:
           Get-Content notes.md
           exit 0
 
+      - name: Read version
+        id: ver
+        if: steps.dupe.outputs.skip != 'true'
+        shell: pwsh
+        run: '"version=$((Get-Content version.txt -Raw).Trim())" >> $env:GITHUB_OUTPUT'
+
       - uses: actions/setup-dotnet@v4
         if: steps.dupe.outputs.skip != 'true'
         with:
@@ -64,7 +70,7 @@ jobs:
 
       - name: Publish single-file exe
         if: steps.dupe.outputs.skip != 'true'
-        run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish -p:InformationalVersion=build-${{ github.run_number }}
+        run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish -p:InformationalVersion=${{ steps.ver.outputs.version }}-build.${{ github.run_number }}
 
       - name: Collect files
         if: steps.dupe.outputs.skip != 'true'
@@ -90,7 +96,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.ref_name }}
-          name: Nexus Dock build ${{ github.run_number }}
+          name: Nexus Dock ${{ steps.ver.outputs.version }}
           make_latest: true
           files: |
             dist/NexusDock.zip

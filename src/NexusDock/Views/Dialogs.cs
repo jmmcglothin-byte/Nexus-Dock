@@ -295,9 +295,9 @@ namespace NexusDock.Views
             var root = new StackPanel { Margin = new Thickness(20) };
             var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
             head.Children.Add(new TextBlock { Text = "\uE895", FontFamily = Ui.Glyphs, FontSize = 22, Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            head.Children.Add(new TextBlock { Text = $"Build {info.Build} is ready", FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = (char.IsDigit((info.Version ?? "x")[0]) ? "Version " : "") + info.Version + " is ready", FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             root.Children.Add(head);
-            root.Children.Add(new TextBlock { Text = $"You have build {current}. It downloads about {info.ExeSize / 1048576.0:0} MB, swaps itself in and restarts the dock. Your settings stay as they are.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+            root.Children.Add(new TextBlock { Text = $"You have {NexusDock.Services.Log.BuildLabel.ToLowerInvariant()}. It downloads about {info.ExeSize / 1048576.0:0} MB, swaps itself in and restarts the dock. Your settings stay as they are.", Foreground = Ui.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
 
             string notes = System.Text.RegularExpressions.Regex.Replace(info.Notes ?? "", "<!--.*?-->", "").Split(new[] { "\n\nDownload" }, StringSplitOptions.None)[0]
                 .Replace("## What's new", "").Replace("\r", "").Trim();

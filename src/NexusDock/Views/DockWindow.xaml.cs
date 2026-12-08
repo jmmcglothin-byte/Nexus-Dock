@@ -38,7 +38,6 @@ namespace NexusDock.Views
 
         private readonly DispatcherTimer _runningTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private readonly DispatcherTimer _profileTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        private readonly DispatcherTimer _lightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         private readonly DispatcherTimer _netTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         private ConnectivityState _net = new ConnectivityState();
         private bool _netRefreshing;
@@ -96,20 +95,16 @@ namespace NexusDock.Views
             _media.Changed += () => Dispatcher.BeginInvoke(new Action(OnMediaChanged));
             _runningTimer.Tick += async (s, e) =>
             {
+                EnsureRenderLoop();
+                if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return; // nothing on screen: skip the process scans
                 await RefreshRunningAsync();
                 UpdateSeparators();
                 if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
             };
             _profileTimer.Tick += (s, e) => CheckProfiles();
-            // Lighting runs on the display's own frame clock (capped near 60 fps) so motion is smooth.
-            System.Windows.Media.CompositionTarget.Rendering += (s, e) =>
-            {
-                if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return;
-                long now = _neonClock.ElapsedMilliseconds;
-                if (now - _lastLightFrame < 15) return;
-                _lastLightFrame = now;
-                RenderLights();
-            };
+            // Lighting runs on the display's own frame clock (capped near 60 fps) so motion is smooth, but only while
+            // something is actually moving: being hooked to that clock keeps WPF redrawing every frame.
+            IsVisibleChanged += (s, e) => EnsureRenderLoop();
 
             _game = new GameModeService(() => OwnWindows());
             _context = new ContextWatcher(() => S, () => OwnWindows());
@@ -118,7 +113,7 @@ namespace NexusDock.Views
             _downloads.Finished += path => Dispatcher.BeginInvoke(new Action(() =>
             {
                 UpdateDownloadsBadge();
-                if (S.ShowDownloads && S.DownloadPulse) _pulseUntilMs = _neonClock.ElapsedMilliseconds + 1600;
+                if (S.ShowDownloads && S.DownloadPulse) { _pulseUntilMs = _neonClock.ElapsedMilliseconds + 1600; EnsureRenderLoop(); }
             }));
             _downloads.Start();
             _game.Entered += OnGameEntered;
@@ -203,7 +198,7 @@ namespace NexusDock.Views
         {
             bool anyVisible = IsVisible || FloatingPanels.Any(f => f.IsVisible);
             _hiddenByUser = anyVisible;
-            if (anyVisible) { Hide(); SetFloatsVisible(false); }
+            if (anyVisible) { CloseRecentPopup(); Hide(); SetFloatsVisible(false); }
             else if (!_game.Active)
             {
                 if (S.Panels.First(p => p.IsMain).Modules.Count > 0) { Show(); Reposition(); }
@@ -350,6 +345,8 @@ namespace NexusDock.Views
             VM.PowerVisibility = S.ShowPower ? Visibility.Visible : Visibility.Collapsed;
             VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
             if (!S.ShowRunningApps) { VM.RunningApps.Clear(); VM.RunningVisibility = Visibility.Collapsed; }
+            _neonStaticPainted = false; // repaint once with the new colours, then let the loop stop if nothing moves
+            EnsureRenderLoop();
             else _ = RefreshRunningAppsAsync();
             _scaleDirty = true; // re-apply the dock size
             bool neonOn = S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge);
@@ -828,7 +825,8 @@ namespace NexusDock.Views
 
         private Popup _recentPopup;
         private FrameworkElement _recentTarget;
-        private readonly DispatcherTimer _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+        private readonly DispatcherTimer _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(550) };
+        private PreviewWindow _preview;
         private readonly DispatcherTimer _hoverCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         private bool _hoverWired;
 
@@ -839,6 +837,8 @@ namespace NexusDock.Views
             _hoverTimer.Stop();
             _hoverTimer.Start();
         }
+
+        private void Running_MouseEnter(object sender, MouseEventArgs e) => App_MouseEnter(sender, e);
 
         private void App_MouseLeave(object sender, MouseEventArgs e)
         {
@@ -854,15 +854,30 @@ namespace NexusDock.Views
             {
                 _hoverTimer.Stop();
                 var target = _recentTarget;
-                if (target == null || !target.IsMouseOver || !(target.Tag is AppItemVM app)) return;
-                var files = await Task.Run(() => AppCatalog.RecentFilesFor(app.Path));
-                if (files.Count == 0 || !target.IsMouseOver) return;
-                ShowRecent(target, app, files);
+                if (target == null || !target.IsMouseOver || _reordering) return;
+                if (_preview != null && _previewAnchor == target) return; // already showing this one
+
+                // Pinned app: its open windows (if it's running) plus recent files. Running app: its open windows.
+                AppItemVM app = target.Tag as AppItemVM;
+                RunningAppVM running = target.Tag as RunningAppVM;
+                if (app == null && running == null) return;
+                string exe = app != null ? app.Path : running.App.ExePath;
+                var (windows, files) = await Task.Run(() =>
+                {
+                    var w = S.ShowWindowPreviews ? PreviewWindow.WindowsOf(AppCatalog.ResolveTarget(exe)) : new List<PreviewWindow.Target>();
+                    var f = app != null ? AppCatalog.RecentFilesFor(app.Path) : new List<string>();
+                    return (w, f);
+                });
+                if (!target.IsMouseOver || _reordering) return;
+                if (windows.Count > 0)
+                    ShowPreview(target, app?.Name ?? running.App.Name, app?.Icon ?? running.Icon, windows, files);
+                else if (files.Count > 0 && app != null)
+                    ShowRecent(target, app, files);
             };
             _hoverCloseTimer.Tick += (s, e) =>
             {
-                if (_recentPopup == null) { _hoverCloseTimer.Stop(); return; }
-                bool overPopup = _recentPopup.Child?.IsMouseOver == true;
+                if (_recentPopup == null && _preview == null) { _hoverCloseTimer.Stop(); return; }
+                bool overPopup = _recentPopup?.Child?.IsMouseOver == true || _preview?.IsMouseOver == true;
                 bool overTarget = _recentTarget?.IsMouseOver == true;
                 if (!overPopup && !overTarget) CloseRecentPopup();
             };
@@ -893,6 +908,42 @@ namespace NexusDock.Views
         {
             _hoverCloseTimer.Stop();
             if (_recentPopup != null) { _recentPopup.IsOpen = false; _recentPopup = null; }
+            ClosePreview();
+        }
+
+        // ---------- window previews ----------
+
+        private FrameworkElement _previewAnchor;
+
+        private void ShowPreview(FrameworkElement target, string name, ImageSource icon, List<PreviewWindow.Target> windows, List<string> files)
+        {
+            CloseRecentPopup();
+            string edge = PopupPlacement(target) switch
+            {
+                PlacementMode.Bottom => "Top",
+                PlacementMode.Right => "Left",
+                PlacementMode.Left => "Right",
+                _ => "Bottom"
+            };
+            _preview = new PreviewWindow(target, edge, name, icon, windows, files, VM.AccentBrush);
+            _previewAnchor = target;
+            // The preview shows the name, so hide the icon's own tooltip while it's open.
+            ToolTipService.SetIsEnabled(target, false);
+            var closing = _preview;
+            closing.Closed += (s, e) =>
+            {
+                ToolTipService.SetIsEnabled(target, true);
+                if (_preview == closing) { _preview = null; _previewAnchor = null; }
+            };
+            closing.Emptied += () => _ = RefreshRunningAsync();
+            _preview.Show();
+        }
+
+        private void ClosePreview()
+        {
+            var p = _preview;
+            _preview = null; _previewAnchor = null;
+            try { p?.Close(); } catch { }
         }
 
         // ---------- drag & drop ----------
@@ -1391,6 +1442,7 @@ namespace NexusDock.Views
 
         private void Running_LeftUp(object sender, MouseButtonEventArgs e)
         {
+            ClosePreview();
             if (((FrameworkElement)sender).Tag is RunningAppVM vm) RunningAppsService.Open(vm.App);
         }
 
@@ -1398,6 +1450,7 @@ namespace NexusDock.Views
         {
             if (!(((FrameworkElement)sender).Tag is RunningAppVM vm)) return;
             e.Handled = true;
+            ClosePreview();
             ShowRunningMenu((FrameworkElement)sender, vm.App);
         }
 
@@ -1748,6 +1801,32 @@ namespace NexusDock.Views
         // =====================================================================
         // Lighting (SignalRGB zones or the dock's own colors)
         // =====================================================================
+
+        private bool _renderLoopOn;
+
+        private void OnRenderFrame(object sender, EventArgs e)
+        {
+            long now = _neonClock.ElapsedMilliseconds;
+            if (now - _lastLightFrame < 15) return;
+            _lastLightFrame = now;
+            RenderLights();
+        }
+
+        /// <summary>Hooks the light animation to the frame clock only when the dock is on screen and its lights move
+        /// (Comet, Flow, Rainbow, SignalRGB, or the download pulse). Solid and Off paint once and stop.</summary>
+        private void EnsureRenderLoop()
+        {
+            bool onScreen = IsVisible || FloatingPanels.Any(f => f.IsVisible);
+            bool moving = (S.NeonMode != "Off" && S.NeonMode != "Solid")
+                || (S.SignalRgbEnabled && (_srgb.IsStreaming || _lightsWereStreaming))
+                || _neonClock.ElapsedMilliseconds < _pulseUntilMs
+                || !_neonStaticPainted;
+            bool want = onScreen && moving;
+            if (want == _renderLoopOn) return;
+            _renderLoopOn = want;
+            if (want) System.Windows.Media.CompositionTarget.Rendering += OnRenderFrame;
+            else System.Windows.Media.CompositionTarget.Rendering -= OnRenderFrame;
+        }
 
         private void RenderLights()
         {

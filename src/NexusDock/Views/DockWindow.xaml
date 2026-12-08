@@ -128,7 +128,7 @@
                         <DataTemplate>
                             <Grid x:Name="Slot" Width="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
                                   Height="{Binding DataContext.SlotHeight, RelativeSource={RelativeSource AncestorType=Window}}"
-                                  Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" Tag="{Binding}"
+                                  Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" ToolTipService.InitialShowDelay="1200" Tag="{Binding}"
                                   PreviewMouseLeftButtonDown="App_PreviewLeftDown" MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
                                   MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
                                   DragOver="App_DragOver" Drop="App_Drop">
@@ -187,7 +187,9 @@
                         <DataTemplate>
                             <Border Width="30" Height="30" Margin="2" CornerRadius="8" Background="Transparent" Cursor="Hand"
                                     ToolTip="{Binding Tip}" Tag="{Binding}" Opacity="{Binding Dim}"
-                                    MouseLeftButtonUp="Running_LeftUp" MouseRightButtonUp="Running_RightUp">
+                                    MouseLeftButtonUp="Running_LeftUp" MouseRightButtonUp="Running_RightUp"
+                                    MouseEnter="Running_MouseEnter" MouseLeave="App_MouseLeave"
+                                    ToolTipService.InitialShowDelay="1200">
                                 <Image Source="{Binding Icon}" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality" />
                             </Border>
                         </DataTemplate>

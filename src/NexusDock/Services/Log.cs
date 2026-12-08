@@ -5,7 +5,33 @@ namespace NexusDock.Services
 {
     public static class Log
     {
-        /// <summary>"Build 25" etc., stamped in by the GitHub build; "dev build" for local builds.</summary>
+        /// <summary>"Dock 74 MB · sensor helper 38 MB" (private memory, the figure Task Manager's Memory column shows).</summary>
+        public static string MemoryLine()
+        {
+            static string Mb(long b) => (b / 1048576.0).ToString("0") + " MB";
+            try
+            {
+                using var me = System.Diagnostics.Process.GetCurrentProcess();
+                string line = "Dock " + Mb(me.PrivateMemorySize64);
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
+                {
+                    using (p)
+                    {
+                        if (p.Id == me.Id) continue;
+                        try { line += " · sensor helper " + Mb(p.PrivateMemorySize64); }
+                        catch { line += " · sensor helper running"; } // it runs as admin, which can hide its numbers
+                    }
+                }
+                return line;
+            }
+            catch { return "unknown"; }
+        }
+
+        /// <summary>The version you'd say out loud ("40.1"), or "" for a local test build.</summary>
+        public static string Version { get; private set; } = "";
+        /// <summary>The ever-increasing build counter from GitHub, used to tell which release is newer. 0 for local builds.</summary>
+        public static int BuildNumber { get; private set; }
+        /// <summary>"Version 40.1" for display.</summary>
         public static readonly string BuildLabel = ReadBuild();
 
         private static string ReadBuild()
@@ -15,7 +41,12 @@ namespace NexusDock.Services
                 var attr = (System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
                     typeof(Log).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
                 string v = attr?.InformationalVersion?.Split('+')[0] ?? "";
-                return v.StartsWith("build-") ? "Build " + v.Substring(6) : "dev build";
+                // New style "40.1-build.41"; old style "build-39".
+                var m = System.Text.RegularExpressions.Regex.Match(v, @"^(?:(?<ver>[\d.]+)-)?build[.-](?<n>\d+)$");
+                if (!m.Success) return "dev build";
+                BuildNumber = int.Parse(m.Groups["n"].Value);
+                Version = m.Groups["ver"].Success ? m.Groups["ver"].Value : "";
+                return Version.Length > 0 ? "Version " + Version : "Build " + BuildNumber;
             }
             catch { return "dev build"; }
         }
