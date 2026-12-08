@@ -58,9 +58,6 @@ namespace NexusDock.Services
             }
             catch { return path; }
         }
-                catch { return p; }
-            });
-        }
 
         // ---------- icons ----------
 
