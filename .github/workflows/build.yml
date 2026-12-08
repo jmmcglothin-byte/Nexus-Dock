@@ -61,7 +61,20 @@ jobs:
         id: ver
         if: steps.dupe.outputs.skip != 'true'
         shell: pwsh
-        run: '"version=$((Get-Content version.txt -Raw).Trim())" >> $env:GITHUB_OUTPUT'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # version.txt holds the major.minor part ("40.1"). Each release adds one to the last number:
+        # 40.1.0, 40.1.1, 40.1.2 ... Change version.txt to 40.2 for a major change and it starts again at 40.2.0.
+        run: |
+          $base = (Get-Content version.txt -Raw).Trim()
+          $names = gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].name'
+          $max = -1
+          foreach ($n in $names) {
+            if ($n -match ("^Nexus Dock " + [regex]::Escape($base) + "\.(\d+)$")) { $max = [math]::Max($max, [int]$Matches[1]) }
+          }
+          $version = "$base.$($max + 1)"
+          Write-Host "Version $version"
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@v4
         if: steps.dupe.outputs.skip != 'true'
