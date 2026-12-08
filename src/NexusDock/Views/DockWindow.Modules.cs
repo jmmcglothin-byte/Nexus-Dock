@@ -77,7 +77,7 @@ namespace NexusDock.Views
             {
                 if (!_floats.TryGetValue(layout.Id, out var panel))
                 {
-                    panel = new FloatingPanel(this, layout, VM);
+                    panel = new FloatingPanel(this, layout, VM) { Topmost = S.DockOnTop };
                     _floats[layout.Id] = panel;
                 }
                 panel.SetLayout(layout);

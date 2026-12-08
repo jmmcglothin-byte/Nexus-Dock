@@ -214,6 +214,8 @@ namespace NexusDock.Views
             var ids = new System.Collections.Generic.List<string> { Monitors.Primary, Monitors.FollowMouse };
             ids.AddRange(monitors.Select(m => m.id));
             string current = ids.Contains(S.DockMonitor) ? S.DockMonitor : Monitors.Primary;
+            Toggle("Keep the dock on top of other windows", S.DockOnTop, v => { S.DockOnTop = v; Changed(); },
+                "On: the dock floats over everything and hides while a game or app is full screen. Off: it sits behind your apps like a normal window and never disappears; press Ctrl+Alt+D to bring it to the front, and again to hide it.");
             Pills("Show the main dock on", ids.ToArray(), current, v => { S.DockMonitor = v; _dock.SaveSettings(); _dock.ApplyMonitorChoice(); },
                 v => v == Monitors.Primary ? "Main monitor" : v == Monitors.FollowMouse ? "Follow the mouse"
                     : monitors.First(m => m.id == v).label);

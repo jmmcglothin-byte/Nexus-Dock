@@ -40,6 +40,10 @@ namespace NexusDock.Views
         [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr h, int index, int value);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+        [StructLayout(LayoutKind.Sequential)] private struct WRECT { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out WRECT r);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         private const uint WM_CLOSE = 0x0010;
         private const int WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80;
 
@@ -215,6 +219,13 @@ namespace NexusDock.Views
             if (_hwnd == IntPtr.Zero || !_anchor.IsVisible) return;
             var a = _anchor.PointToScreen(new Point(0, 0));
             var a2 = _anchor.PointToScreen(new Point(_anchor.ActualWidth, _anchor.ActualHeight));
+            // Open outside the whole panel (not just the icon), so the dock or a floating panel never covers it.
+            var host = Window.GetWindow(_anchor);
+            if (host != null && GetWindowRect(new WindowInteropHelper(host).Handle, out var hr))
+            {
+                if (_edge == "Top" || _edge == "Bottom") { a.Y = hr.Top; a2.Y = hr.Bottom; }
+                else { a.X = hr.Left; a2.X = hr.Right; }
+            }
             var (w, h) = Monitors.SizeOf(_hwnd);
             var wa = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)a.X, (int)a.Y)).WorkingArea;
             int gap = (int)(10 * VisualTreeHelper.GetDpi(this).DpiScaleX);
@@ -228,7 +239,8 @@ namespace NexusDock.Views
             }
             x = Math.Clamp(x, wa.Left + 4, Math.Max(wa.Left + 4, wa.Right - w - 4));
             y = Math.Clamp(y, wa.Top + 4, Math.Max(wa.Top + 4, wa.Bottom - h - 4));
-            Monitors.MoveTo(_hwnd, (int)x, (int)y);
+            // Above everything, including the dock and floating panels (which are "always on top" windows too).
+            SetWindowPos(_hwnd, HWND_TOPMOST, (int)x, (int)y, 0, 0, 0x0001 /*NOSIZE*/ | 0x0010 /*NOACTIVATE*/);
         }
     }
 }

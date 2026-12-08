@@ -194,12 +194,26 @@ namespace NexusDock.Views
             return IntPtr.Zero;
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+
         public void ToggleDock()
         {
             bool anyVisible = IsVisible || FloatingPanels.Any(f => f.IsVisible);
+            if (anyVisible && !S.DockOnTop)
+            {
+                // Behind-windows mode: if apps are covering the dock, the shortcut brings it forward first.
+                IntPtr fg = GetForegroundWindow();
+                bool dockInFront = fg == _hwnd || FloatingPanels.Any(f => f.Handle == fg);
+                if (!dockInFront)
+                {
+                    foreach (var f in FloatingPanels.Where(f => f.IsVisible)) f.Activate();
+                    if (IsVisible) Activate();
+                    return;
+                }
+            }
             _hiddenByUser = anyVisible;
             if (anyVisible) { CloseRecentPopup(); Hide(); SetFloatsVisible(false); }
-            else if (!_game.Active)
+            else if (!_game.Active || !S.DockOnTop)
             {
                 if (S.Panels.First(p => p.IsMain).Modules.Count > 0) { Show(); Reposition(); }
                 SetFloatsVisible(true);
@@ -356,6 +370,7 @@ namespace NexusDock.Views
 
             _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
             _game.SetEnabled(S.GameModeEnabled);
+            ApplyLayer();
 
             if (S.SignalRgbEnabled) { _srgb.Start(); EnsurePlugin(); }
             else _srgb.Stop();
@@ -1784,8 +1799,12 @@ namespace NexusDock.Views
 
         private void OnGameEntered()
         {
-            Hide();
-            SetFloatsVisible(false);
+            // Behind-windows mode: the full-screen app already covers the dock, so don't hide it (no pop-back-in later).
+            if (S.DockOnTop)
+            {
+                Hide();
+                SetFloatsVisible(false);
+            }
             if (S.GameOverlay)
             {
                 _overlay ??= new MiniOverlay();
@@ -1793,6 +1812,19 @@ namespace NexusDock.Views
             }
             if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
                 _ = OverrideEffectAsync(S.GameEffect);
+        }
+
+        /// <summary>On top of everything, or an ordinary window other apps can cover.</summary>
+        private void ApplyLayer()
+        {
+            Topmost = S.DockOnTop;
+            foreach (var f in FloatingPanels) f.Topmost = S.DockOnTop;
+            if (!S.DockOnTop && _game.Active && !_hiddenByUser)
+            {
+                // Switched to behind-windows while a game had the dock hidden: bring it back (behind the game).
+                if (S.Panels.First(p => p.IsMain).Modules.Count > 0) Show();
+                SetFloatsVisible(true);
+            }
         }
 
         private void OnGameExited()
