@@ -1823,6 +1823,7 @@ namespace NexusDock.Views
         /// <summary>On top of everything, or an ordinary window other apps can cover.</summary>
         private void ApplyLayer()
         {
+            ApplyAltTab();
             Topmost = S.DockOnTop;
             foreach (var f in FloatingPanels) f.Topmost = S.DockOnTop;
             if (!S.DockOnTop && _game.Active && !_hiddenByUser)
@@ -2103,6 +2104,7 @@ namespace NexusDock.Views
 
         public void Cleanup()
         {
+            RemoveAltTabHook();
             try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; } catch { }
             try { _taskbar.Restore(); } catch { }
             try { _srgb.Stop(); } catch { }

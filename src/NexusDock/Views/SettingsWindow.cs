@@ -251,6 +251,10 @@ namespace NexusDock.Views
                 S.DockOnTop
                     ? "The dock floats over everything." + (S.GameModeEnabled ? " It hides while a game or app is full screen, and comes back afterwards." : " (Game mode is off, so it stays visible over full-screen apps too.)")
                     : "The dock sits behind your apps like a normal window and never disappears. Press Ctrl+Alt+D to bring it to the front, and again to hide it.");
+            Toggle("Show the dock while Alt+Tab is open", S.ShowOnAltTab, v => { S.ShowOnAltTab = v; Changed(); },
+                S.DockOnTop
+                    ? "Brings the dock back during Alt+Tab if game mode has hidden it."
+                    : "Hold Alt+Tab and the dock comes to the front; let go and it slips back behind the app you picked. (If you hid it with Ctrl+Alt+D, it stays hidden.)");
         }
 
         private void PageAppearance()
