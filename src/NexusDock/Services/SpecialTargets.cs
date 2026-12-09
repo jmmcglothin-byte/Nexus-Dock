@@ -48,7 +48,7 @@ namespace NexusDock.Services
 
         // ---------- Store apps ----------
 
-        private sealed class StoreInfo { public string Name; public ImageSource Logo; public string FullName; }
+        private sealed class StoreInfo { public string Name; public ImageSource Logo; public string FullName; public string InstallDir; }
         private static readonly ConcurrentDictionary<string, StoreInfo> Store = new(StringComparer.OrdinalIgnoreCase);
 
         private static StoreInfo LookupStore(string appId)
@@ -77,7 +77,8 @@ namespace NexusDock.Services
                     {
                         Name = entry.DisplayInfo?.DisplayName,
                         Logo = await AllAppsService.LogoAsync(entry, 96),
-                        FullName = pkg.Id.FullName
+                        FullName = pkg.Id.FullName,
+                        InstallDir = SafeInstallDir(pkg)
                     };
                 }
             }
@@ -88,6 +89,13 @@ namespace NexusDock.Services
         public static ImageSource StoreIcon(string path) => LookupStore(AppId(path))?.Logo;
         /// <summary>Package name for uninstalling, or null if the app is gone.</summary>
         public static string StorePackage(string path) => LookupStore(AppId(path))?.FullName;
+        /// <summary>Folder the Store app is installed in (its running programs live there).</summary>
+        public static string StoreInstallDir(string path) => LookupStore(AppId(path))?.InstallDir;
+
+        private static string SafeInstallDir(Windows.ApplicationModel.Package pkg)
+        {
+            try { return pkg.InstalledLocation?.Path; } catch { return null; }
+        }
 
         // ---------- website icons ----------
         // Fetched once from the site (its large touch icon if it has one, otherwise its favicon) and saved in
