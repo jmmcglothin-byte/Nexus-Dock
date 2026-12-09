@@ -160,6 +160,16 @@ namespace NexusDock.Views
 
         public void SetText(string text) => _text.Text = text;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        /// <summary>Some games push their own window to the very top; put the overlay back above it (without focus).</summary>
+        public void KeepOnTop()
+        {
+            if (Handle != IntPtr.Zero && IsVisible)
+                SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 /*NOSIZE|NOMOVE|NOACTIVATE*/);
+        }
+
         public void ShowAt(string corner)
         {
             Show();

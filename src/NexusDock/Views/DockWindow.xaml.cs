@@ -119,6 +119,7 @@ namespace NexusDock.Views
             _downloads.Start();
             _game.Entered += OnGameEntered;
             _game.Exited += OnGameExited;
+            _game.Tick += () => _overlay?.KeepOnTop();
 
             SetupTray();
             _modulesReady = true;
