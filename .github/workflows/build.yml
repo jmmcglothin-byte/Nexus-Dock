@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $hits = gh api "repos/${{ github.repository }}/releases?per_page=10" --jq '[.[] | select(.body | contains("commit ${{ github.sha }}"))] | length'
+          $hits = gh api "repos/${{ github.repository }}/releases?per_page=10" --jq '[.[] | select(.prerelease == false and (.body | contains("commit ${{ github.sha }}")))] | length'
           if ([int]$hits -gt 0) { "skip=true" >> $env:GITHUB_OUTPUT; Write-Host "Already released; skipping." } else { "skip=false" >> $env:GITHUB_OUTPUT }
 
       # This repo uses SHA-256 object IDs, which actions/checkout doesn't support yet, so clone with git directly.
@@ -103,6 +103,21 @@ jobs:
         with:
           name: NexusDock
           path: dist/*
+
+      # Test builds: a pre-release under a "test-" tag. The dock's updater only looks at "build-" releases that
+      # aren't pre-releases, so nobody is offered these; they exist so a test zip can be handed over directly.
+      - name: Publish a test pre-release
+        if: steps.dupe.outputs.skip != 'true' && github.ref_name != 'main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-${{ github.run_number }}
+          target_commitish: ${{ github.ref_name }}
+          name: Nexus Dock ${{ steps.ver.outputs.version }} (test)
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/NexusDock.zip
+          body: "Test build, not offered as an update."
 
       - name: Publish a release with the exe
         if: steps.dupe.outputs.skip != 'true' && github.ref_name == 'main'
