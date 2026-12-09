@@ -96,6 +96,7 @@ namespace NexusDock.Views
             _runningTimer.Tick += async (s, e) =>
             {
                 EnsureRenderLoop();
+                CheckAddonVersion();
                 if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return; // nothing on screen: skip the process scans
                 await RefreshRunningAsync();
                 UpdateSeparators();
@@ -1281,6 +1282,7 @@ namespace NexusDock.Views
         public SensorData LastSensors => _last;
         private bool _pawnNoticeShown;
         public bool SignalRgbStreaming => _srgb.IsStreaming;
+        public int SignalRgbProtocol => _srgb.Protocol;
 
         // =====================================================================
         // Context-aware dock

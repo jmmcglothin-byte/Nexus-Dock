@@ -52,6 +52,53 @@ namespace NexusDock.Views
             else ApplyTint(); // Frosted starts from the plain tint and is painted over on the next frame
         }
 
+        /// <summary>For each glass column, the edge LED above it and the one below it, using the same layout rule
+        /// as the add-on (LEDs evenly spaced clockwise around a 48x8 strip, 8x48 when vertical).</summary>
+        private void EdgeColumns(int cols, out int[] top, out int[] bottom)
+        {
+            int n = _srgb.EdgeLeds;
+            bool vertical = S.Vertical;
+            double w = vertical ? 8 : 48, h = vertical ? 48 : 8, iw = w - 1, ih = h - 1, per = 2 * (iw + ih);
+            var xs = new double[n]; var ys = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double d = (i + 0.5) / n * per;
+                if (d < iw) { xs[i] = d; ys[i] = 0; }
+                else if (d < iw + ih) { xs[i] = iw; ys[i] = d - iw; }
+                else if (d < 2 * iw + ih) { xs[i] = iw - (d - iw - ih); ys[i] = ih; }
+                else { xs[i] = 0; ys[i] = ih - (d - 2 * iw - ih); }
+            }
+            top = new int[cols]; bottom = new int[cols];
+            for (int c = 0; c < cols; c++)
+            {
+                double along = (c + 0.5) / cols * (vertical ? ih : iw);
+                double bestA = double.MaxValue, bestB = double.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    // "Top" side is y=0 (x=0 when vertical); "bottom" the opposite long side.
+                    double pos = vertical ? ys[i] : xs[i], cross = vertical ? xs[i] : ys[i], crossMax = vertical ? iw : ih;
+                    double dA = Math.Abs(pos - along) + cross * 4, dB = Math.Abs(pos - along) + (crossMax - cross) * 4;
+                    if (dA < bestA) { bestA = dA; top[c] = i; }
+                    if (dB < bestB) { bestB = dB; bottom[c] = i; }
+                }
+            }
+        }
+
+        /// <summary>Once per dock version: if SignalRGB is running the older add-on (no Glass zone), offer the update.
+        /// SignalRGB always asks you to approve add-on installs, so this opens its install prompt.</summary>
+        private void CheckAddonVersion()
+        {
+            if (!S.SignalRgbEnabled || !_srgb.IsStreaming || _srgb.Protocol != 1) return;
+            int build = UpdateService.CurrentBuild;
+            if (S.AddonUpdateOffered == build && build != 0) return;
+            S.AddonUpdateOffered = build;
+            SaveSettings();
+            var r = MessageBox.Show("SignalRGB is using an older Nexus Dock add-on, so the Frosted neon glass can only follow its edge colors.\n\n" +
+                "Update the add-on now? SignalRGB will open and ask you to approve it. If SignalRGB still shows the old version afterwards, restart SignalRGB.",
+                "Nexus Dock", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (r == MessageBoxResult.Yes) SignalRgbService.OpenAddonInstall();
+        }
+
         /// <summary>Frosted neon: paints the color field behind the icons (about 30 times a second).</summary>
         private void RenderFrost(bool streaming, Color[] frame)
         {
@@ -61,7 +108,11 @@ namespace NexusDock.Views
             _frostLastMs = now;
 
             bool fromRgb = streaming && S.ZoneGlass && _srgb.GlassCols > 0 && _srgb.GlassRows > 0;
+            // Older add-on (no Glass zone): light the glass from SignalRGB's edge LEDs instead, so it still follows SignalRGB.
+            bool fromEdge = !fromRgb && streaming && S.ZoneGlass && _srgb.EdgeLeds > 4;
             int cols = fromRgb ? _srgb.GlassCols : 24, rows = fromRgb ? _srgb.GlassRows : 3;
+            int[] topLed = null, bottomLed = null;
+            if (fromEdge) EdgeColumns(cols, out topLed, out bottomLed);
             int n = cols * rows;
 
             // Target colors, column by column.
@@ -72,6 +123,12 @@ namespace NexusDock.Views
                 {
                     Color col;
                     if (fromRgb) col = frame[_srgb.GlassStart + c * rows + r];
+                    else if (fromEdge)
+                    {
+                        Color a = frame[topLed[c]], b = frame[bottomLed[c]];
+                        double k = rows == 1 ? 0.5 : (double)r / (rows - 1);
+                        col = Color.FromRgb((byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k));
+                    }
                     else if (S.NeonMode == "Rainbow")
                     {
                         WallpaperColors.HsvToRgb(((double)c / cols + t + r * 0.03) % 1.0 * 360, 0.9, 1, out double rr, out double gg, out double bb);

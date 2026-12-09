@@ -2,7 +2,7 @@ name: Build NexusDock.exe
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, test ]   # "test" builds are for trying changes: zip only, never published or offered as updates
   workflow_dispatch:
 
 permissions:
@@ -73,6 +73,7 @@ jobs:
             if ($n -match ("^Nexus Dock " + [regex]::Escape($base) + "\.(\d+)$")) { $max = [math]::Max($max, [int]$Matches[1]) }
           }
           $version = "$base.$($max + 1)"
+          if ("${{ github.ref_name }}" -ne "main") { $version = "$version-test" }
           Write-Host "Version $version"
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -104,7 +105,7 @@ jobs:
           path: dist/*
 
       - name: Publish a release with the exe
-        if: steps.dupe.outputs.skip != 'true'
+        if: steps.dupe.outputs.skip != 'true' && github.ref_name == 'main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

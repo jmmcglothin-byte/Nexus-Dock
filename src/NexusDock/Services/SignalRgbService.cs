@@ -32,6 +32,8 @@ namespace NexusDock.Services
         public int GlassCols { get; private set; }
         public int GlassRows { get; private set; }
         public int GlassStart => EdgeLeds + UnderglowLeds + RingLeds;
+        /// <summary>1 = add-on up to 1.1.0 (no Glass zone), 2 = add-on 1.2.0 or later. 0 until the first frame.</summary>
+        public int Protocol { get; private set; }
 
         private UdpClient _udp;
         private CancellationTokenSource _cts;
@@ -87,6 +89,10 @@ namespace NexusDock.Services
                     }
                     else { header = 5; count = b[4]; }
                     if (count == 0 || b[4] == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
+                    int proto = header == 9 ? 2 : 1;
+                    if (proto != Protocol || (proto == 2 && (b[7] != GlassCols || b[8] != GlassRows)))
+                        Log.Info(proto == 2 ? $"SignalRGB add-on: 1.2.0 or later, Glass zone {b[7]}x{b[8]}" : "SignalRGB add-on: older version (no Glass zone)");
+                    Protocol = proto;
                     lock (_gate)
                     {
                         if (header == 9)
