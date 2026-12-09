@@ -520,7 +520,7 @@ namespace NexusDock.Views
                 Toggle("Gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
                 Toggle("Whole dock glass", S.ZoneGlass, v => { S.ZoneGlass = v; Changed(); },
                     S.DockStyle == "Frosted"
-                        ? "Lights the entire glass (Frosted neon style). Needs the Nexus Dock add-on 1.2.0: if SignalRGB shows Nexus Dock without a Glass zone, click "Add or update in SignalRGB"."
+                        ? "Lights the entire glass (Frosted neon style). Needs the Nexus Dock add-on 1.2.0: if SignalRGB shows Nexus Dock without a Glass zone, click \"Add or update in SignalRGB\"."
                         : "Only shows in the Frosted neon style (Dock style, above).");
                 Hint("Effects: pick from your library (needs SignalRGB Pro with SignalRGB open) or type the exact name. Leave blank to skip.");
                 EffectRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
