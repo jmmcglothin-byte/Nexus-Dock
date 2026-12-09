@@ -1,9 +1,10 @@
 // Nexus Dock — SignalRGB network add-on.
 //
-// Makes the Nexus Dock app on this PC show up in SignalRGB as a lighting device with three zones:
+// Makes the Nexus Dock app on this PC show up in SignalRGB as a lighting device with four zones:
 //   * Edge strip     — 48 LEDs around the dock's neon border
 //   * App underglow  — 12 LEDs, one under each app slot
 //   * Gauge rings    — 3 LEDs for the CPU, GPU and RAM rings
+//   * Glass          — a 24 x 3 grid across the whole dock, which the dock blends into a smooth color field
 // Every frame the colors under each LED on your SignalRGB layout are sent to the dock over UDP on
 // 127.0.0.1:47555 (this computer only; nothing leaves your PC).
 //
@@ -11,7 +12,7 @@
 // %USERPROFILE%\Documents\WhirlwindFX\Plugins and restart SignalRGB.
 
 export function Name() { return "Nexus Dock"; }
-export function Version() { return "1.1.0"; }
+export function Version() { return "1.2.0"; }
 export function Type() { return "network"; }
 export function Publisher() { return "Nexus Dock"; }
 export function Size() { return [48, 8]; }
@@ -41,6 +42,8 @@ const DOCK_PORT = 47555;
 const EDGE = 48;
 const UNDERGLOW = 12;
 const RINGS = 3;
+const GLASS_COLS = 24;
+const GLASS_ROWS = 3;
 
 let leds = [];
 
@@ -84,6 +87,17 @@ function buildLayout() {
 		positions.push(vertical ? [3, along] : [along, 3]);
 	}
 
+	// Glass: columns run along the dock, rows across it. Sent column by column so the dock can rebuild the grid.
+	// Rows sit at 1, 5 and 6 across the 8-pixel depth so none share a spot with the underglow (4) or rings (3).
+	const crossRows = [1, 5, 6];
+	for (let c = 0; c < GLASS_COLS; c++) {
+		const along = Math.min(46, 1 + Math.round(c * 45 / (GLASS_COLS - 1)));
+		for (let r = 0; r < GLASS_ROWS; r++) {
+			names.push("Glass " + (c + 1) + "-" + (r + 1));
+			positions.push(vertical ? [crossRows[r], along] : [along, crossRows[r]]);
+		}
+	}
+
 	leds = positions;
 	try {
 		device.setSize([w, h]);
@@ -104,15 +118,17 @@ export function ondockLayoutChanged() { buildLayout(); }
 
 export function Render() {
 	if (!leds.length) { return; }
-	const packet = new Array(5 + leds.length * 3);
+	// Version 2: "NXD", 2, edge, underglow, rings, glass columns, glass rows, then r g b for every LED in that order.
+	const H = 9;
+	const packet = new Array(H + leds.length * 3);
 	packet[0] = 78; packet[1] = 88; packet[2] = 68; // "NXD"
-	packet[3] = 1;                                   // protocol version
-	packet[4] = leds.length;
+	packet[3] = 2;                                   // protocol version
+	packet[4] = EDGE; packet[5] = UNDERGLOW; packet[6] = RINGS; packet[7] = GLASS_COLS; packet[8] = GLASS_ROWS;
 	for (let i = 0; i < leds.length; i++) {
 		const c = device.color(leds[i][0], leds[i][1]) || [0, 0, 0];
-		packet[5 + i * 3] = c[0];
-		packet[6 + i * 3] = c[1];
-		packet[7 + i * 3] = c[2];
+		packet[H + i * 3] = c[0];
+		packet[H + 1 + i * 3] = c[1];
+		packet[H + 2 + i * 3] = c[2];
 	}
 	try { udp.send(DOCK_IP, DOCK_PORT, packet); } catch (e) { /* dock not running: ignore */ }
 }

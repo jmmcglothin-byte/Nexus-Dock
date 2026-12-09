@@ -70,6 +70,46 @@ namespace NexusDock.Services
             return Color.FromRgb((byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
         }
 
+        /// <summary>Average color of the strip of the wallpaper along one screen edge ("Bottom", "Top", "Left",
+        /// "Right"): what sits behind the dock, so a flat panel can blend into it.</summary>
+        public static Color? Band(string edge)
+        {
+            try
+            {
+                string path = Native.WallpaperPath();
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(path);
+                bmp.DecodePixelWidth = 64;
+                bmp.EndInit();
+                var conv = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+                int w = conv.PixelWidth, h = conv.PixelHeight, stride = w * 4;
+                var px = new byte[h * stride];
+                conv.CopyPixels(px, stride, 0);
+                int bandW = Math.Max(1, w * 15 / 100), bandH = Math.Max(1, h * 15 / 100);
+                int x0 = 0, x1 = w, y0 = 0, y1 = h;
+                switch (edge)
+                {
+                    case "Top": y1 = bandH; break;
+                    case "Left": x1 = bandW; break;
+                    case "Right": x0 = w - bandW; break;
+                    default: y0 = h - bandH; break;
+                }
+                double r = 0, g = 0, b = 0; int n = 0;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        int i = y * stride + x * 4;
+                        b += px[i]; g += px[i + 1]; r += px[i + 2]; n++;
+                    }
+                if (n == 0) return null;
+                return Color.FromRgb((byte)(r / n), (byte)(g / n), (byte)(b / n));
+            }
+            catch { return null; }
+        }
+
         public static void RgbToHsv(double r, double g, double b, out double h, out double s, out double v)
         {
             double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), d = max - min;

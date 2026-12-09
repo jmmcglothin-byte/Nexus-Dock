@@ -112,6 +112,16 @@ namespace NexusDock.Models
         public bool SignalRgbEnabled { get; set; } = false;
         public bool SignalRgbLightsAddonOffered { get; set; } = false;
         public bool ZoneEdge { get; set; } = true;
+        /// <summary>SignalRGB colors the whole glass in the Frosted neon style (needs add-on 1.2.0).</summary>
+        public bool ZoneGlass { get; set; } = true;
+        /// <summary>"Glass" (frosted acrylic + neon border), "Frosted" (the whole glass glows) or "Flat" (built into the wallpaper).</summary>
+        public string DockStyle { get; set; } = "Glass";
+        /// <summary>Frosted neon: how strongly the colors fill the glass (0.1 to 0.9).</summary>
+        public double FrostStrength { get; set; } = 0.55;
+        /// <summary>Frosted neon: how much neighbouring colors melt together (0 to 8).</summary>
+        public int FrostSoftness { get; set; } = 3;
+        /// <summary>Flat: opacity of the wallpaper-colored panel (0.1 to 0.9).</summary>
+        public double FlatOpacity { get; set; } = 0.55;
         public bool ZoneUnderglow { get; set; } = true;
         public bool ZoneRings { get; set; } = false;
         public string GameEffect { get; set; } = "";

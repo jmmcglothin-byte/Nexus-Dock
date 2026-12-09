@@ -260,12 +260,30 @@ namespace NexusDock.Views
         private void PageAppearance()
         {
             Section("Look and lights");
+            SubSection("Dock style");
+            Pills("Style", new[] { "Glass", "Frosted", "Flat" }, S.DockStyle, v => { S.DockStyle = v; Changed(); Rebuild(); },
+                v => v == "Frosted" ? "Frosted neon" : v);
+            if (S.DockStyle == "Frosted")
+            {
+                SliderRow("Color strength", 10, 90, Math.Round(S.FrostStrength * 100), v => $"{v:0}%", v => { S.FrostStrength = v / 100; _dock.SaveSettings(); });
+                SliderRow("Frost (softness)", 0, 8, S.FrostSoftness, v => $"{v:0}", v => { S.FrostSoftness = (int)Math.Round(v); _dock.SaveSettings(); });
+                Hint(S.SignalRgbEnabled && S.ZoneGlass
+                    ? "The whole glass glows with SignalRGB's colors (its Glass zone). When SignalRGB isn't running, it uses your own colors below."
+                    : "The whole glass glows with your own colors: Rainbow neon gives a rainbow wave, any other style a slow wave between your two colors. Turn on SignalRGB and its Glass zone to let SignalRGB light it.");
+            }
+            else if (S.DockStyle == "Flat")
+            {
+                SliderRow("Panel opacity", 10, 90, Math.Round(S.FlatOpacity * 100), v => $"{v:0}%", v => { S.FlatOpacity = v / 100; Changed(); });
+                Hint("No blur, border or neon: a flat panel colored from the part of your wallpaper behind the dock, so it looks built into the desktop. Change your wallpaper and it follows on the next settings change or restart. App underglow and gauge rings still follow SignalRGB.");
+            }
+
             SubSection("Colors and glass");
             ColorRow("Primary color", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
             ColorRow("Accent color", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
             Toggle("Match colors to my wallpaper", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); });
             SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); });
 
+            if (S.DockStyle == "Flat") { Hint("Flat style has no neon border."); return; }
             SubSection("Neon border");
             Pills("Style", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); });
             SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); });
@@ -495,6 +513,10 @@ namespace NexusDock.Views
                 Toggle("Edge strip", S.ZoneEdge, v => { S.ZoneEdge = v; Changed(); });
                 Toggle("App underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); });
                 Toggle("Gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
+                Toggle("Whole dock glass", S.ZoneGlass, v => { S.ZoneGlass = v; Changed(); },
+                    S.DockStyle == "Frosted"
+                        ? "Lights the entire glass (Frosted neon style). Needs the Nexus Dock add-on 1.2.0: if SignalRGB shows Nexus Dock without a Glass zone, click Add to SignalRGB again."
+                        : "Only shows in the Frosted neon style (Look and lights → Dock style).");
                 Hint("Effects: pick from your library (needs SignalRGB Pro with SignalRGB open) or type the exact name. Leave blank to skip.");
                 EffectRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
                 EffectRow("Effect during a heat alert", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });

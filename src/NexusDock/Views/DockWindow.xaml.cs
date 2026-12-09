@@ -369,10 +369,10 @@ namespace NexusDock.Views
             _neonStaticPainted = false; // repaint once with the new colours, then let the loop stop if nothing moves
             EnsureRenderLoop();
             _scaleDirty = true; // re-apply the dock size
-            bool neonOn = S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge);
+            bool neonOn = S.DockStyle != "Flat" && (S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge));
             NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
-            ApplyTint();
+            ApplyStyle();
 
             _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
             _game.SetEnabled(S.GameModeEnabled);
@@ -1868,7 +1868,8 @@ namespace NexusDock.Views
             bool moving = (S.NeonMode != "Off" && S.NeonMode != "Solid")
                 || (S.SignalRgbEnabled && (_srgb.IsStreaming || _lightsWereStreaming))
                 || _neonClock.ElapsedMilliseconds < _pulseUntilMs
-                || !_neonStaticPainted;
+                || !_neonStaticPainted
+                || S.DockStyle == "Frosted";
             bool want = onScreen && moving;
             if (want == _renderLoopOn) return;
             _renderLoopOn = want;
@@ -1881,6 +1882,7 @@ namespace NexusDock.Views
             bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
             Color[] frame = streaming ? _srgb.Snapshot() : null;
             RenderNeon(streaming, frame);
+            RenderFrost(streaming, frame);
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults
             _lightsWereStreaming = streaming;
 

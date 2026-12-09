@@ -79,7 +79,7 @@ namespace NexusDock.Views
                 HwndSource.FromHwnd(Handle).CompositionTarget.BackgroundColor = Colors.Transparent;
                 int ex = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
                 Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, (ex | Native.WS_EX_TOOLWINDOW) & ~Native.WS_EX_APPWINDOW);
-                int dark = 1, corner = Native.DWMWCP_ROUND, backdrop = Native.DWMSBT_TRANSIENTWINDOW;
+                int dark = 1, corner = Native.DWMWCP_ROUND, backdrop = _flat ? 1 : Native.DWMSBT_TRANSIENTWINDOW;
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
@@ -87,6 +87,17 @@ namespace NexusDock.Views
             Loaded += (s, e) => PlaceOnScreen();
             LocationChanged += (s, e) => { if (IsLoaded && _moving) { Layout.X = Left; Layout.Y = Top; } };
         }
+
+        /// <summary>Flat style: no frosted blur and no edge line. Otherwise the normal acrylic glass.</summary>
+        public void ApplyStyle(bool flat, bool noBackdrop)
+        {
+            _flat = flat; _noBackdrop = noBackdrop;
+            _tint.BorderBrush = flat ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+            if (Handle == IntPtr.Zero || noBackdrop) return;
+            int backdrop = flat ? 1 : Native.DWMSBT_TRANSIENTWINDOW;
+            Native.DwmSetWindowAttribute(Handle, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+        }
+        private bool _flat, _noBackdrop;
 
         public void SetLayout(PanelLayout layout)
         {

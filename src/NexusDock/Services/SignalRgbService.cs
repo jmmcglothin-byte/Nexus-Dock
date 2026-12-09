@@ -28,6 +28,10 @@ namespace NexusDock.Services
         public const int MaxLeds = 255;
         /// <summary>Edge LEDs in the latest frame: 48 with the current plugin, 26 with the first version.</summary>
         public int EdgeLeds { get; private set; } = 48;
+        /// <summary>The glass grid from add-on 1.2.0 (columns along the dock, rows across it); 0 with older add-ons.</summary>
+        public int GlassCols { get; private set; }
+        public int GlassRows { get; private set; }
+        public int GlassStart => EdgeLeds + UnderglowLeds + RingLeds;
 
         private UdpClient _udp;
         private CancellationTokenSource _cts;
@@ -72,16 +76,32 @@ namespace NexusDock.Services
                 {
                     var res = await _udp.ReceiveAsync(ct);
                     var b = res.Buffer;
-                    // Packet: 'N' 'X' 'D' version count r g b r g b ...   (count 0 = SignalRGB shutting down)
+                    // v1: 'N' 'X' 'D' 1 count rgb...   (count 0 = SignalRGB shutting down)
+                    // v2: 'N' 'X' 'D' 2 edge underglow rings glassCols glassRows rgb...
                     if (b.Length < 5 || b[0] != (byte)'N' || b[1] != (byte)'X' || b[2] != (byte)'D') continue;
-                    int count = b[4];
-                    if (count == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
+                    int count, header;
+                    if (b[3] >= 2 && b.Length >= 9)
+                    {
+                        header = 9;
+                        count = b[4] + b[5] + b[6] + b[7] * b[8];
+                    }
+                    else { header = 5; count = b[4]; }
+                    if (count == 0 || b[4] == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
                     lock (_gate)
                     {
-                        if (count > UnderglowLeds + RingLeds) EdgeLeds = count - UnderglowLeds - RingLeds;
+                        if (header == 9)
+                        {
+                            EdgeLeds = b[4];
+                            GlassCols = b[7]; GlassRows = b[8];
+                        }
+                        else
+                        {
+                            if (count > UnderglowLeds + RingLeds) EdgeLeds = count - UnderglowLeds - RingLeds;
+                            GlassCols = GlassRows = 0;
+                        }
                         for (int i = 0; i < Math.Min(count, MaxLeds); i++)
                         {
-                            int o = 5 + i * 3;
+                            int o = header + i * 3;
                             if (o + 2 >= b.Length) break;
                             _frame[i] = Color.FromRgb(b[o], b[o + 1], b[o + 2]);
                         }
