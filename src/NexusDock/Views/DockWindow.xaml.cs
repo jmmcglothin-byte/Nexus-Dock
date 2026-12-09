@@ -344,6 +344,12 @@ namespace NexusDock.Views
 
         public void ApplySettings()
         {
+            // One switch per module: a module is "on" when it isn't hidden.
+            S.ShowMedia = !S.HiddenModules.Contains(ModuleIds.Media);
+            S.ShowRunningApps = !S.HiddenModules.Contains(ModuleIds.Running);
+            S.ShowConnections = !S.HiddenModules.Contains(ModuleIds.Connections);
+            S.ShowDownloads = !S.HiddenModules.Contains(ModuleIds.Downloads);
+            S.ShowStart = !S.HiddenModules.Contains(ModuleIds.Start);
             VM.PanelOrientation = S.Vertical ? Orientation.Vertical : Orientation.Horizontal;
             NexusDock.Controls.DockLayout.SetOrientation(this, VM.PanelOrientation);
             VM.IconSize = S.IconSize;

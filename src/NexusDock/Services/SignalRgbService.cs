@@ -212,6 +212,22 @@ namespace NexusDock.Services
             return null;
         }
 
+        /// <summary>Names of every installed effect via the local API (SignalRGB Pro, SignalRGB running). Null if unavailable.</summary>
+        public static async Task<System.Collections.Generic.List<string>> ListEffectsAsync()
+        {
+            try
+            {
+                string json = await Http.GetStringAsync("http://127.0.0.1:16038/api/v1/lighting/effects");
+                using var doc = JsonDocument.Parse(json);
+                var names = new System.Collections.Generic.List<string>();
+                foreach (var item in doc.RootElement.GetProperty("data").GetProperty("items").EnumerateArray())
+                    if (item.TryGetProperty("attributes", out var a) && a.TryGetProperty("name", out var n) && !string.IsNullOrWhiteSpace(n.GetString()))
+                        names.Add(n.GetString().Trim());
+                return names.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            catch { return null; }
+        }
+
         public void Dispose() => Stop();
     }
 }

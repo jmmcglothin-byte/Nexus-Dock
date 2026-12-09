@@ -71,6 +71,23 @@ namespace NexusDock.Services
             s.Panels.RemoveAll(p => !p.IsMain && p.Modules.Count == 0);
         }
 
+        /// <summary>Some modules used to have their own on/off switch as well as Show/Hide. There's now one switch per
+        /// module (Show/Hide), so a module that was switched off the old way becomes a hidden module.</summary>
+        private static void MigrateModuleSwitches(Settings s)
+        {
+            void Move(bool wasOn, string id)
+            {
+                if (wasOn) return;
+                foreach (var p in s.Panels) p.Modules?.Remove(id);
+                if (!s.HiddenModules.Contains(id)) s.HiddenModules.Add(id);
+            }
+            Move(s.ShowMedia, ModuleIds.Media); s.ShowMedia = true;
+            Move(s.ShowRunningApps, ModuleIds.Running); s.ShowRunningApps = true;
+            Move(s.ShowConnections, ModuleIds.Connections); s.ShowConnections = true;
+            Move(s.ShowDownloads, ModuleIds.Downloads); s.ShowDownloads = true;
+            Move(s.ShowStart, ModuleIds.Start); s.ShowStart = true;
+        }
+
         private static Settings Normalize(Settings s)
         {
             s.Lists ??= new System.Collections.Generic.List<AppList>();
@@ -85,6 +102,7 @@ namespace NexusDock.Services
             }
             s.Panels ??= new System.Collections.Generic.List<PanelLayout>();
             s.HiddenModules ??= new System.Collections.Generic.List<string>();
+            MigrateModuleSwitches(s);
             NormalizeLayout(s);
             s.Tint = Math.Clamp(s.Tint, 0.05, 0.85);
             s.IconSize = Math.Clamp(s.IconSize, 32, 64);

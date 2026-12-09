@@ -108,6 +108,7 @@ namespace NexusDock.Views
         {
             SaveSettings();
             ApplyModuleLayout();
+            ApplySettings(); // a hidden module also stops its background work (running-app scans, network checks…)
         }
 
         public void DissolvePanel(string panelId)
