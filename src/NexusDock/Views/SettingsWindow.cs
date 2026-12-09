@@ -256,46 +256,99 @@ namespace NexusDock.Views
                     : "Hold Alt+Tab and the dock comes to the front; let go and it slips back behind the app you picked. (If you hid it with Ctrl+Alt+D, it stays hidden.)");
         }
 
+        /// <summary>Grays out a setting that SignalRGB is controlling, and says so on hover.</summary>
+        private static void Locked(UIElement row, bool locked, string why = "SignalRGB is controlling this. Change it under SignalRGB lights, above.")
+        {
+            if (!locked || row == null) return;
+            row.IsEnabled = false;
+            row.Opacity = 0.4;
+            if (row is FrameworkElement fe) { fe.ToolTip = why; ToolTipService.SetShowOnDisabled(fe, true); }
+        }
+
         private void PageAppearance()
         {
             Section("Look, lights and SignalRGB");
+            bool srgb = S.SignalRgbEnabled, sBorder = srgb && S.ZoneEdge, sBody = srgb && S.ZoneGlass;
+            string style = sBody ? "Frosted" : S.DockStyle;
+
+            // SignalRGB first: what it controls decides which settings below are yours to change.
+            SignalRgbSection();
+
             SubSection("Dock style");
-            Pills("Style", new[] { "Glass", "Frosted", "Flat" }, S.DockStyle, v => { S.DockStyle = v; Changed(); Rebuild(); },
-                v => v == "Frosted" ? "Frosted neon" : v);
-            if (S.DockStyle == "Frosted")
+            Locked(Pills("Style", new[] { "Glass", "Frosted", "Flat" }, style, v => { S.DockStyle = v; Changed(); Rebuild(); },
+                v => v == "Frosted" ? "Frosted neon" : v), sBody, "SignalRGB lights the whole body, so the dock uses the Frosted neon glass. Change it under SignalRGB lights, above.");
+            if (style == "Frosted")
             {
                 SliderRow("Color strength", 10, 90, Math.Round(S.FrostStrength * 100), v => $"{v:0}%", v => { S.FrostStrength = v / 100; _dock.SaveSettings(); });
                 SliderRow("Frost (softness)", 0, 8, S.FrostSoftness, v => $"{v:0}", v => { S.FrostSoftness = (int)Math.Round(v); _dock.SaveSettings(); });
-                Hint(S.SignalRgbEnabled && S.ZoneGlass
-                    ? "The whole glass glows with SignalRGB's colors (its Glass zone). When SignalRGB isn't running, it uses your own colors below."
-                    : "The whole glass glows with your own colors: Rainbow neon gives a rainbow wave, any other style a slow wave between your two colors. Turn on SignalRGB and its Glass zone to let SignalRGB light it.");
+                Hint(sBody
+                    ? "SignalRGB lights the whole glass. While SignalRGB isn't running, it glows with your own colors instead."
+                    : "The whole glass glows with your own colors: Rainbow neon gives a rainbow wave, any other style a slow wave between your two colors. To let SignalRGB light it, choose Whole body under SignalRGB lights.");
             }
-            else if (S.DockStyle == "Flat")
+            else if (style == "Flat")
             {
                 SliderRow("Panel opacity", 10, 90, Math.Round(S.FlatOpacity * 100), v => $"{v:0}%", v => { S.FlatOpacity = v / 100; Changed(); });
-                Hint("No blur, border or neon: a flat panel colored from the part of your wallpaper behind the dock, so it looks built into the desktop. Change your wallpaper and it follows on the next settings change or restart. App underglow and gauge rings still follow SignalRGB.");
+                Hint("No blur, border or neon: a flat panel colored from the part of your wallpaper behind the dock, so it looks built into the desktop. App underglow and gauge rings still follow SignalRGB.");
             }
 
             SubSection("Colors and glass");
             ColorRow("Primary color", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
             ColorRow("Accent color", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
             Toggle("Match colors to my wallpaper", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); });
-            SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); });
+            Locked(SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); }),
+                style != "Glass", style == "Flat" ? "Flat style uses Panel opacity instead." : "The Frosted neon glass uses Color strength instead.");
 
-            if (S.DockStyle == "Flat") { SubSection("Neon border"); Hint("Flat style has no neon border."); }
-            else NeonSection();
-            SignalRgbSection();
+            SubSection("Neon border");
+            if (style == "Flat") { Hint("Flat style has no neon border."); }
+            else
+            {
+                string why = "SignalRGB is lighting the border. Change it under SignalRGB lights, above.";
+                Locked(Pills("Style", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); }), sBorder, why);
+                SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); });
+                Locked(SliderRow("Color-shift speed", 1, 10, Math.Round(S.NeonSpeed / 0.3), v => $"{v:0}", v => { S.NeonSpeed = v * 0.3; Changed(); }), sBorder, why);
+                Hint(sBorder
+                    ? "SignalRGB is lighting the border; glow strength still sets how far its light spreads."
+                    : "Comet runs a light around the border with a fading tail; Flow drifts between your two colors; Rainbow cycles every color. Glow strength 0 keeps just the thin line.");
+            }
+            Hint("App icon size and names are under Apps and lists.");
         }
 
-        private void NeonSection()
+        private void SignalRgbSection()
         {
-            SubSection("Neon border");
-            Pills("Style", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); });
-            SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); });
-            SliderRow("Color-shift speed", 1, 10, Math.Round(S.NeonSpeed / 0.3), v => $"{v:0}", v => { S.NeonSpeed = v * 0.3; Changed(); });
-            Hint("Comet runs a light around the border with a fading tail; Flow drifts between your two colors; Rainbow cycles every color. Glow strength 0 keeps just the thin line." +
-                 (S.SignalRgbEnabled ? " SignalRGB control is on, so with its Edge strip zone SignalRGB drives the border instead (see the SignalRGB section)." : ""));
-            Hint("App icon size and names are under Apps and lists.");
+            SubSection("SignalRGB");
+            Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); },
+                "Turn this on, then use \"Add or update in SignalRGB\" once. The dock then appears under Devices in SignalRGB.");
+            _srgbStatus = Hint("");
+            RefreshStatus();
+            if (!S.SignalRgbEnabled) return;
+                var install = Ui.Button("Add or update in SignalRGB");
+                install.HorizontalAlignment = HorizontalAlignment.Left;
+                install.Click += (s, e) =>
+                {
+                    if (SignalRgbService.OpenAddonInstall())
+                        MessageBox.Show(this, "SignalRGB will open and ask to install the Nexus Dock add-on. Approve it, " +
+                            "then \"Nexus Dock\" appears under Devices. Place it on your layout like any other device.\n\n" +
+                            "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
+                            "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
+                    else install.Content = "Couldn't open SignalRGB. Is it installed?";
+                };
+                _root.Children.Add(install);
+
+            string lights = S.ZoneEdge && S.ZoneGlass ? "Both" : S.ZoneEdge ? "Border" : S.ZoneGlass ? "Body" : "Neither";
+            Pills("SignalRGB lights", new[] { "Border", "Body", "Both", "Neither" }, lights, v =>
+            {
+                S.ZoneEdge = v == "Border" || v == "Both";
+                S.ZoneGlass = v == "Body" || v == "Both";
+                Changed(); Rebuild();
+            }, v => v == "Border" ? "Outside border" : v == "Body" ? "Whole body" : v);
+            Hint("Whole body lights the entire glass, so the dock switches to the Frosted neon glass. Settings that would fight SignalRGB are grayed out below.");
+            Toggle("Also light the app underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); });
+            Toggle("Also light the gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
+                Hint("Effects: pick from your library (needs SignalRGB Pro with SignalRGB open) or type the exact name. Leave blank to skip.");
+                EffectRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
+                EffectRow("Effect during a heat alert", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
+                EffectRow("Go back to this effect", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
+                Hint("With SignalRGB Pro the dock remembers your current effect automatically; otherwise it switches back to the effect above.");
         }
 
         private void PageGauges()
@@ -492,44 +545,6 @@ namespace NexusDock.Views
                 v => { S.OverlayCorner = v; Changed(); }, v => v.Replace("Top", "Top ").Replace("Bottom", "Bottom ").ToLower().Trim());
         }
 
-        private void SignalRgbSection()
-        {
-            SubSection("SignalRGB");
-
-            Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); },
-                "Turn this on, then use \"Add or update in SignalRGB\" below once. The dock then appears under Devices in SignalRGB.");
-            _srgbStatus = Hint("");
-            RefreshStatus();
-            if (S.SignalRgbEnabled)
-            {
-                var install = Ui.Button("Add or update in SignalRGB");
-                install.HorizontalAlignment = HorizontalAlignment.Left;
-                install.Click += (s, e) =>
-                {
-                    if (SignalRgbService.OpenAddonInstall())
-                        MessageBox.Show(this, "SignalRGB will open and ask to install the Nexus Dock add-on. Approve it, " +
-                            "then \"Nexus Dock\" appears under Devices. Place it on your layout like any other device.\n\n" +
-                            "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
-                            "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
-                    else install.Content = "Couldn't open SignalRGB. Is it installed?";
-                };
-                _root.Children.Add(install);
-                Hint("Zones (turn one off to keep your dock colors there):");
-                Toggle("Edge strip", S.ZoneEdge, v => { S.ZoneEdge = v; Changed(); });
-                Toggle("App underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); });
-                Toggle("Gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
-                Toggle("Whole dock glass", S.ZoneGlass, v => { S.ZoneGlass = v; Changed(); },
-                    S.DockStyle == "Frosted"
-                        ? "Lights the entire glass (Frosted neon style). Needs the Nexus Dock add-on 1.2.0: if SignalRGB shows Nexus Dock without a Glass zone, click \"Add or update in SignalRGB\"."
-                        : "Only shows in the Frosted neon style (Dock style, above).");
-                Hint("Effects: pick from your library (needs SignalRGB Pro with SignalRGB open) or type the exact name. Leave blank to skip.");
-                EffectRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
-                EffectRow("Effect during a heat alert", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
-                EffectRow("Go back to this effect", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-                Hint("With SignalRGB Pro the dock remembers your current effect automatically; otherwise it switches back to the effect above.");
-            }
-        }
-
         private void PagePcCare()
         {
             Section("PC care");
@@ -709,7 +724,7 @@ namespace NexusDock.Views
             return row;
         }
 
-        private void SliderRow(string label, double min, double max, double value, Func<double, string> fmt, Action<double> onChange)
+        private Grid SliderRow(string label, double min, double max, double value, Func<double, string> fmt, Action<double> onChange)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
             var readout = new TextBlock { Text = fmt(value), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim };
@@ -719,10 +734,10 @@ namespace NexusDock.Views
             slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); debounce.Start(); };
             panel.Children.Add(slider);
             panel.Children.Add(readout);
-            LabeledRow(label, panel);
+            return LabeledRow(label, panel);
         }
 
-        private void Pills(string label, string[] options, string current, Action<string> onChange, Func<string, string> display = null)
+        private Grid Pills(string label, string[] options, string current, Action<string> onChange, Func<string, string> display = null)
         {
             var panel = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 260 };
             var buttons = new System.Collections.Generic.List<Button>();
@@ -742,7 +757,7 @@ namespace NexusDock.Views
                 buttons.Add(b);
                 panel.Children.Add(b);
             }
-            LabeledRow(label, panel);
+            return LabeledRow(label, panel);
         }
 
         private static void Highlight(Button b, bool on)
@@ -752,7 +767,7 @@ namespace NexusDock.Views
             b.Foreground = on ? yellow : Ui.Text;
         }
 
-        private void ColorRow(string label, Func<string> get, Action<string> set)
+        private Grid ColorRow(string label, Func<string> get, Action<string> set)
         {
             var swatch = new Border
             {
@@ -770,7 +785,7 @@ namespace NexusDock.Views
                 swatch.Background = new SolidColorBrush(Color.FromRgb(dlg.Color.R, dlg.Color.G, dlg.Color.B));
                 set(hex);
             };
-            LabeledRow(label, swatch);
+            return LabeledRow(label, swatch);
         }
 
         private static TextBox DarkTextBox(string text, double width) => new TextBox

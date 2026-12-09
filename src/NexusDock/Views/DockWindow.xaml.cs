@@ -370,7 +370,7 @@ namespace NexusDock.Views
             _neonStaticPainted = false; // repaint once with the new colours, then let the loop stop if nothing moves
             EnsureRenderLoop();
             _scaleDirty = true; // re-apply the dock size
-            bool neonOn = S.DockStyle != "Flat" && (S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge));
+            bool neonOn = !IsFlat && (S.NeonMode != "Off" || (S.SignalRgbEnabled && S.ZoneEdge));
             NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
             ApplyStyle();
@@ -1871,7 +1871,7 @@ namespace NexusDock.Views
                 || (S.SignalRgbEnabled && (_srgb.IsStreaming || _lightsWereStreaming))
                 || _neonClock.ElapsedMilliseconds < _pulseUntilMs
                 || !_neonStaticPainted
-                || S.DockStyle == "Frosted";
+                || IsFrosted;
             bool want = onScreen && moving;
             if (want == _renderLoopOn) return;
             _renderLoopOn = want;

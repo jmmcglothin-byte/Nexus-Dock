@@ -26,8 +26,10 @@ namespace NexusDock.Views
         private double[] _frostSmooth;
         private long _frostLastMs, _frostSmoothMs;
 
-        private bool IsFlat => S.DockStyle == "Flat";
-        private bool IsFrosted => S.DockStyle == "Frosted";
+        /// <summary>The style actually shown: when SignalRGB lights the whole body, the dock is always Frosted neon.</summary>
+        private string EffectiveStyle => S.SignalRgbEnabled && S.ZoneGlass ? "Frosted" : S.DockStyle;
+        private bool IsFlat => EffectiveStyle == "Flat";
+        private bool IsFrosted => EffectiveStyle == "Frosted";
 
         private static Brush MakeFrozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
