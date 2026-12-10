@@ -82,6 +82,7 @@ namespace NexusDock.Views
             {
                 SettingsButton.ClearValue(ForegroundProperty);
                 SettingsButton.BeginAnimation(OpacityProperty, null);
+                if (SettingsButton.Content is System.Windows.Controls.TextBlock) SettingsButton.Content = "\uE712";
                 SettingsButton.Effect = null;
                 SettingsButton.ToolTip = "Settings";
                 if (waiting && _pendingUpdate != null)
@@ -93,14 +94,28 @@ namespace NexusDock.Views
                     SettingsButton.Effect = glow;
                     var ease = new System.Windows.Media.Animation.SineEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut };
                     glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
-                        new System.Windows.Media.Animation.DoubleAnimation(0.15, 1.0, TimeSpan.FromSeconds(1.1))
+                        new System.Windows.Media.Animation.DoubleAnimation(0.15, 1.0, TimeSpan.FromSeconds(1.65))
                         { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
                     glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.BlurRadiusProperty,
-                        new System.Windows.Media.Animation.DoubleAnimation(6, 18, TimeSpan.FromSeconds(1.1))
+                        new System.Windows.Media.Animation.DoubleAnimation(6, 18, TimeSpan.FromSeconds(1.65))
                         { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
                     SettingsButton.BeginAnimation(OpacityProperty,
-                        new System.Windows.Media.Animation.DoubleAnimation(0.7, 1.0, TimeSpan.FromSeconds(1.1))
+                        new System.Windows.Media.Animation.DoubleAnimation(0.7, 1.0, TimeSpan.FromSeconds(1.65))
                         { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
+                    // ...and turn once every few seconds (a quick spin, then a rest, so it doesn't look like "loading").
+                    var spin = new System.Windows.Media.RotateTransform();
+                    SettingsButton.Content = new System.Windows.Controls.TextBlock
+                    {
+                        Text = "\uE712", RenderTransform = spin, RenderTransformOrigin = new Point(0.5, 0.5),
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                    };
+                    var turn = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+                    { Duration = TimeSpan.FromSeconds(3.3), RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+                    turn.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.Zero)));
+                    turn.KeyFrames.Add(new System.Windows.Media.Animation.EasingDoubleKeyFrame(360, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.9)),
+                        new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut }));
+                    turn.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(360, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(3.3))));
+                    spin.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty, turn);
                     SettingsButton.ToolTip = $"Nexus Dock {_pendingUpdate.Version} is ready: click to see it";
                 }
                 if (_updateMenuItem != null)
