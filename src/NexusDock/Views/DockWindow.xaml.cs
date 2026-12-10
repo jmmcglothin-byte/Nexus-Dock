@@ -1280,8 +1280,25 @@ namespace NexusDock.Views
         private void MediaPlay_Click(object sender, RoutedEventArgs e) => _media.PlayPause();
         private void MediaNext_Click(object sender, RoutedEventArgs e) => _media.Next();
 
+        private AudioMixerWindow _mixer;
+        private DateTime _mixerClosedAt;
+
+        /// <summary>The sound mixer: devices, apps, volumes, drag an app to another device.</summary>
         private void Audio_Click(object sender, RoutedEventArgs e)
         {
+            if (_mixer != null) { _mixer.Close(); return; }
+            // Clicking the button while the mixer is open closes it (it closes as soon as the dock is clicked).
+            if ((DateTime.Now - _mixerClosedAt).TotalMilliseconds < 350) return;
+            _mixer = new AudioMixerWindow(this, AudioButton);
+            _mixer.Closed += (s, a) => { _mixer = null; _mixerClosedAt = DateTime.Now; };
+            _mixer.Show();
+            _mixer.Activate();
+        }
+
+        /// <summary>Right-click: the quick list to switch the default device.</summary>
+        private void Audio_RightClick(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
             var popup = NewPopup(AudioButton);
             var stack = new StackPanel { MinWidth = 230 };
             stack.Children.Add(new TextBlock { Text = "Play sound through", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });

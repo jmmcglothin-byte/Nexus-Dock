@@ -241,8 +241,8 @@
                         ToolTip="PC care: clean junk, startup apps, repair Windows" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
                         ToolTip="All installed apps" />
-                <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"
-                        ToolTip="Switch audio output" Visibility="{Binding AudioVisibility}" />
+                <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click" MouseRightButtonUp="Audio_RightClick"
+                        ToolTip="Sound mixer: volumes and which device each app plays on. Right-click to switch the default device." Visibility="{Binding AudioVisibility}" />
                 <Button x:Name="RotateButton" Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
                 <Button x:Name="PowerButton" Style="{StaticResource ToolButton}" Content="&#xE7E8;" Click="Power_Click"
                         ToolTip="Shut down, restart, sleep, lock or sign out" Visibility="{Binding PowerVisibility}" />
