@@ -31,7 +31,7 @@ namespace NexusDock.Services
         public const string Repo = "jmmcglothin-byte/Nexus-Dock";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases";
         /// <summary>"Buy me a coffee": the developer's PayPal.</summary>
-        public const string CoffeeUrl = "COFFEE_URL";
+        public const string CoffeeUrl = "https://www.paypal.com/ncp/payment/TES6S9YUFE3PW";
         public static void OpenCoffee()
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CoffeeUrl) { UseShellExecute = true }); }
