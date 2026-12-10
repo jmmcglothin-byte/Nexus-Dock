@@ -167,7 +167,8 @@ namespace NexusDock.Views
             int hr = Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
             _noBackdrop = hr != 0 || Environment.OSVersion.Version.Build < 22621;
             if (_noBackdrop) Log.Info("Acrylic backdrop unavailable (needs Windows 11 22H2+); using a solid tint");
-            ApplyTint();
+            // The full style (not just the tint), so Frosted neon and Flat are right from the first frame after a restart.
+            ApplyStyle();
 
             Native.RegisterHotKey(_hwnd, 1, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'T');
             Native.RegisterHotKey(_hwnd, 2, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, (uint)'D');
@@ -442,6 +443,9 @@ namespace NexusDock.Views
         {
             double alpha = _noBackdrop ? Math.Max(0.88, S.Tint) : S.Tint;
             VM.TintBrush = Frozen(Color.FromArgb((byte)(alpha * 255), 8, 22, 26));
+            // The plain tint replaces the Frosted neon layer, so have that layer rebuilt (and put back) on the next
+            // frame. Without this, a restart could leave SignalRGB painting a layer that's no longer on screen.
+            _frostBmp = null;
         }
 
         public static Color ParseColor(string hex, Color fallback)
