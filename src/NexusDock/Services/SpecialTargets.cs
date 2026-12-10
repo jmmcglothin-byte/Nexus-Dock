@@ -51,17 +51,66 @@ namespace NexusDock.Services
         private sealed class StoreInfo { public string Name; public ImageSource Logo; public string FullName; public string InstallDir; }
         private static readonly ConcurrentDictionary<string, StoreInfo> Store = new(StringComparer.OrdinalIgnoreCase);
 
+        private static readonly ConcurrentDictionary<string, Task<StoreInfo>> Pending = new(StringComparer.OrdinalIgnoreCase);
+
         private static StoreInfo LookupStore(string appId)
         {
-            if (Store.TryGetValue(appId, out var known)) return known;
+            // A finished lookup whose logo failed (the package service is slow right after sign-in) is asked again,
+            // so the icon comes back on the dock's next retry instead of staying blank until a restart.
+            if (Store.TryGetValue(appId, out var known) && known.Logo != null) return known;
             try
             {
-                var t = Task.Run(() => LookupStoreAsync(appId));
-                if (!t.Wait(8000) || t.Result == null) return null;
-                Store[appId] = t.Result;
-                return t.Result;
+                // One lookup at a time per app; if it's still running from an earlier call, wait on that one.
+                var t = Pending.GetOrAdd(appId, id => Task.Run(() => LookupStoreAsync(id)));
+                if (!t.Wait(8000)) return known;   // still working: it lands in the cache when it finishes (below)
+                Pending.TryRemove(appId, out _);
+                var info = t.Result;
+                if (info == null) return known;
+                if (info.Logo == null && known?.Logo != null) info.Logo = known.Logo;
+                Store[appId] = info;
+                return info;
             }
-            catch (Exception ex) { Log.Error("Store app lookup " + appId, ex); return null; }
+            catch (Exception ex) { Pending.TryRemove(appId, out _); Log.Error("Store app lookup " + appId, ex); return known; }
+        }
+
+        private static string StoreIconFile(string appId)
+        {
+            var bad = Path.GetInvalidFileNameChars();
+            var name = new string(appId.Select(ch => bad.Contains(ch) || ch == '!' ? '_' : ch).ToArray());
+            return Path.Combine(IconDir, "store-" + name + ".png");
+        }
+
+        /// <summary>The Store app's logo saved from an earlier run, so it shows at once even before Windows'
+        /// package service is ready.</summary>
+        private static ImageSource SavedStoreIcon(string appId)
+        {
+            try
+            {
+                string file = StoreIconFile(appId);
+                if (!File.Exists(file)) return null;
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(file);
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        private static void SaveStoreIcon(string appId, ImageSource img)
+        {
+            try
+            {
+                if (img is not BitmapSource src) return;
+                Directory.CreateDirectory(IconDir);
+                var enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(src));
+                using var fs = File.Create(StoreIconFile(appId));
+                enc.Save(fs);
+            }
+            catch (Exception ex) { Log.Error("Saving Store icon " + appId, ex); }
         }
 
         private static async Task<StoreInfo> LookupStoreAsync(string appId)
@@ -86,7 +135,27 @@ namespace NexusDock.Services
         }
 
         public static string StoreName(string path) => LookupStore(AppId(path))?.Name;
-        public static ImageSource StoreIcon(string path) => LookupStore(AppId(path))?.Logo;
+        public static ImageSource StoreIcon(string path)
+        {
+            string id = AppId(path);
+            if (string.IsNullOrEmpty(id)) return null;
+            // The saved copy shows instantly; the package is asked in the background to keep that copy current.
+            var saved = SavedStoreIcon(id);
+            if (saved != null)
+            {
+                if (!Store.ContainsKey(id))
+                    Task.Run(() => { var fresh = LookupStore(id)?.Logo; if (fresh != null) SaveStoreIcon(id, fresh); });
+                return saved;
+            }
+            var logo = LookupStore(id)?.Logo;
+            if (logo != null)
+            {
+                SaveStoreIcon(id, logo);
+                return logo;
+            }
+            Log.Info("Store app icon not available yet: " + id);
+            return null;
+        }
         /// <summary>Package name for uninstalling, or null if the app is gone.</summary>
         public static string StorePackage(string path) => LookupStore(AppId(path))?.FullName;
         /// <summary>Folder the Store app is installed in (its running programs live there).</summary>
