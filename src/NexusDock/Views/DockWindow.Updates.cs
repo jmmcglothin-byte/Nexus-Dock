@@ -81,10 +81,26 @@ namespace NexusDock.Views
             try
             {
                 SettingsButton.ClearValue(ForegroundProperty);
+                SettingsButton.BeginAnimation(OpacityProperty, null);
+                SettingsButton.Effect = null;
                 SettingsButton.ToolTip = "Settings";
                 if (waiting && _pendingUpdate != null)
                 {
-                    SettingsButton.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 214, 10));
+                    // The dots pulse in the dock's accent color with a soft glow until you open the update.
+                    var accent = (VM.AccentBrush as System.Windows.Media.SolidColorBrush)?.Color ?? System.Windows.Media.Color.FromRgb(255, 214, 10);
+                    SettingsButton.Foreground = new System.Windows.Media.SolidColorBrush(accent);
+                    var glow = new System.Windows.Media.Effects.DropShadowEffect { Color = accent, ShadowDepth = 0, BlurRadius = 14, Opacity = 0.9 };
+                    SettingsButton.Effect = glow;
+                    var ease = new System.Windows.Media.Animation.SineEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut };
+                    glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
+                        new System.Windows.Media.Animation.DoubleAnimation(0.15, 1.0, TimeSpan.FromSeconds(1.1))
+                        { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
+                    glow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.BlurRadiusProperty,
+                        new System.Windows.Media.Animation.DoubleAnimation(6, 18, TimeSpan.FromSeconds(1.1))
+                        { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
+                    SettingsButton.BeginAnimation(OpacityProperty,
+                        new System.Windows.Media.Animation.DoubleAnimation(0.7, 1.0, TimeSpan.FromSeconds(1.1))
+                        { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever, EasingFunction = ease });
                     SettingsButton.ToolTip = $"Nexus Dock {_pendingUpdate.Version} is ready: click to see it";
                 }
                 if (_updateMenuItem != null)
