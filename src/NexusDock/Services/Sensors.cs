@@ -29,6 +29,9 @@ namespace NexusDock.Services
         public string GpuName { get; set; }
         /// <summary>True when there's a CPU but no temperature because the PawnIO driver isn't installed.</summary>
         public bool CpuNeedsPawnIo { get; set; }
+        /// <summary>Where the CPU temperature came from when the processor's own sensor couldn't be read:
+        /// "motherboard" (the board's CPU sensor) or "acpi" (Windows' thermal zone, an estimate). Null for the CPU's own.</summary>
+        public string CpuTempSource { get; set; }
     }
 
     /// <summary>Runs in the elevated helper process (NexusDock.exe --sensors).</summary>
@@ -52,6 +55,13 @@ namespace NexusDock.Services
         {
             Log.Info("Sensor helper starting");
             UpdateService.RememberExe();
+            // Already running as admin: set up the sign-in task now, so this PC never asks for admin again.
+            try
+            {
+                if (!StartupService.SensorTaskExists())
+                    Log.Info("Sensor sign-in task created: " + (StartupService.InstallSensorTask() == 0 ? "yes" : "failed"));
+            }
+            catch (Exception ex) { Log.Error("Sensor task", ex); }
             Computer computer = OpenComputer();
             DateTime lastTrim = DateTime.Now;
             bool firstReport = true;
@@ -175,7 +185,8 @@ namespace NexusDock.Services
 
         private static Computer OpenComputer()
         {
-            var c = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true };
+            // The motherboard too: its own CPU sensor is the backup on processors the library can't read directly.
+            var c = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsMotherboardEnabled = true };
             try { c.Open(); }
             catch (Exception ex) { Log.Error("LibreHardwareMonitor failed to open", ex); }
             NoHistory(c);
@@ -291,6 +302,7 @@ namespace NexusDock.Services
                         ?? temps.OrderByDescending(s => s.Value).FirstOrDefault();
                 d.CpuTemp = pick?.Value;
                 d.CpuNeedsPawnIo = d.CpuTemp == null && !PawnIoInstalled();
+                if (d.CpuTemp == null) BackupCpuTemp(computer, d);
                 d.CpuLoad = AllSensors(cpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "CPU Total")?.Value;
                 var clocks = AllSensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && s.Value > 0).ToList();
                 if (clocks.Count > 0) d.CpuClockGhz = clocks.Average(s => s.Value.Value) / 1000.0;
@@ -324,6 +336,42 @@ namespace NexusDock.Services
                 if (dimmTemps.Count > 0) d.RamTemp = dimmTemps.Max(s => s.Value.Value);
             }
             return d;
+        }
+
+        private static DateTime _acpiAt = DateTime.MinValue;
+        private static double? _acpiTemp;
+
+        /// <summary>When the processor's own sensor can't be read (an unsupported or very new CPU, or no PawnIO yet):
+        /// first the motherboard's CPU sensor, then Windows' ACPI thermal zone, which is a rougher estimate.</summary>
+        private static void BackupCpuTemp(Computer computer, SensorData d)
+        {
+            try
+            {
+                var board = computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard)
+                    .SelectMany(AllSensors).Where(Real).ToList();
+                var cpuSensor = board.FirstOrDefault(s => s.Name.Equals("CPU", StringComparison.OrdinalIgnoreCase))
+                    ?? board.FirstOrDefault(s => s.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase) && !s.Name.Contains("VRM", StringComparison.OrdinalIgnoreCase));
+                if (cpuSensor != null) { d.CpuTemp = cpuSensor.Value; d.CpuTempSource = "motherboard"; return; }
+            }
+            catch (Exception ex) { Log.Error("Motherboard CPU sensor", ex); }
+
+            // ACPI thermal zone (asked every 5 seconds: it's a WMI query).
+            if ((DateTime.Now - _acpiAt).TotalSeconds >= 5)
+            {
+                _acpiAt = DateTime.Now;
+                _acpiTemp = null;
+                try
+                {
+                    using var q = new System.Management.ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+                    foreach (System.Management.ManagementObject o in q.Get())
+                    {
+                        double c = Convert.ToDouble(o["CurrentTemperature"]) / 10.0 - 273.15;
+                        if (c > 15 && c < 115 && (_acpiTemp == null || c > _acpiTemp)) _acpiTemp = c;
+                    }
+                }
+                catch { /* not every PC has a thermal zone */ }
+            }
+            if (_acpiTemp.HasValue) { d.CpuTemp = Math.Round(_acpiTemp.Value, 1); d.CpuTempSource = "acpi"; }
         }
 
         private static System.Collections.Generic.IEnumerable<ISensor> AllSensors(IHardware h)

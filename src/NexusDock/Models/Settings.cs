@@ -135,6 +135,7 @@ namespace NexusDock.Models
         public bool ZoneGlass { get; set; } = true;
         /// <summary>Dock build that last offered to update the SignalRGB add-on (so it asks once per version).</summary>
         public int AddonUpdateOffered { get; set; }
+        public bool PawnIoOffered { get; set; }   // asked once per PC whether to install PawnIO for the CPU temperature
         /// <summary>"Glass" (frosted acrylic + neon border), "Frosted" (the whole glass glows) or "Flat" (built into the wallpaper).</summary>
         public string DockStyle { get; set; } = "Glass";
         /// <summary>Frosted neon: how strongly the colors fill the glass (0.1 to 0.9).</summary>

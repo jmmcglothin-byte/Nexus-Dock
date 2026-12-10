@@ -20,6 +20,11 @@ namespace NexusDock
                 Environment.Exit(RunSensorHelper());
                 return;
             }
+            if (e.Args.Contains("--install-pawnio", StringComparer.OrdinalIgnoreCase))
+            {
+                Environment.Exit(PawnIoSetup.InstallElevated());
+                return;
+            }
             if (e.Args.Contains("--install-task", StringComparer.OrdinalIgnoreCase))
             {
                 Environment.Exit(StartupService.InstallSensorTask());

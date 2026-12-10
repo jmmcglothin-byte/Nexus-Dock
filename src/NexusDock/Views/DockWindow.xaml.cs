@@ -1065,11 +1065,17 @@ namespace NexusDock.Views
                 d.CpuTemp.HasValue ? $"{d.CpuTemp:0}°" : "--", S.CpuLimit,
                 $"{d.CpuName ?? "CPU"}\nTemperature: {Fmt(d.CpuTemp, "°C")}   Load: {Fmt(d.CpuLoad, "%")}" +
                 (d.CpuClockGhz.HasValue ? $"   {d.CpuClockGhz:0.0} GHz" : "") +
-                (d.CpuNeedsPawnIo ? "\nThe CPU temperature needs the free PawnIO driver: Settings › Gauges › Install PawnIO" : ""));
+                (d.CpuTempSource == "motherboard" ? "\n(from the motherboard's CPU sensor)" : d.CpuTempSource == "acpi" ? "\n(estimate from Windows' thermal zone)" : "") +
+                (d.CpuNeedsPawnIo ? "\nFor the processor's own temperature, install the free PawnIO driver: Settings › Gauges" : ""));
             if (d.CpuNeedsPawnIo && !_pawnNoticeShown)
             {
                 _pawnNoticeShown = true;
-                Notify("CPU temperature needs the free PawnIO driver. Install it from Settings › Gauges.");
+                if (!S.PawnIoOffered)
+                {
+                    S.PawnIoOffered = true;
+                    SaveSettings();
+                    Dispatcher.BeginInvoke(new Action(OfferPawnIo), System.Windows.Threading.DispatcherPriority.Background);
+                }
             }
 
             UpdateGauge(VM.Gpu, d.GpuTemp, (d.GpuTemp ?? 0) / 100,
@@ -1089,6 +1095,28 @@ namespace NexusDock.Views
 
             UpdateAlertEffect();
             _overlay?.SetText($"CPU {Fmt(d.CpuTemp, "°")}   GPU {Fmt(d.GpuTemp, "°")}   RAM {Fmt(d.RamLoad, "%")}");
+        }
+
+        /// <summary>Asked once per PC: the CPU temperature needs PawnIO, so offer to install it (one admin prompt).</summary>
+        private void OfferPawnIo()
+        {
+            var r = MessageBox.Show("To show the CPU temperature on this PC, Nexus Dock needs PawnIO, a free, signed driver " +
+                "used by LibreHardwareMonitor and other hardware monitors.\n\nInstall it now? Windows will ask for admin approval once, " +
+                "then it installs quietly from PawnIO's official release.", "Nexus Dock: CPU temperature",
+                MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (r == MessageBoxResult.Yes) _ = InstallPawnIoAsync();
+            else Notify("You can install PawnIO any time from Settings › Gauges and alerts.");
+        }
+
+        public async System.Threading.Tasks.Task<int> InstallPawnIoAsync()
+        {
+            Notify("Installing PawnIO…");
+            int code = await PawnIoSetup.RequestInstallAsync();
+            if (code == PawnIoSetup.Ok) Notify("PawnIO installed. The CPU temperature appears in about 15 seconds.");
+            else if (code == PawnIoSetup.RestartNeeded) Notify("PawnIO installed. Restart the PC once for the CPU temperature to appear.");
+            else if (code == PawnIoSetup.Declined) Notify("Admin approval was declined, so PawnIO wasn't installed.");
+            else Notify("PawnIO couldn't be installed automatically. Settings › Gauges has a download link.");
+            return code;
         }
 
         private static string Fmt(double? v, string unit, string format = "0") => v.HasValue ? v.Value.ToString(format) + unit : "--";

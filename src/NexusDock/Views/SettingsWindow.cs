@@ -422,29 +422,15 @@ namespace NexusDock.Views
                 {
                     pawn.IsEnabled = false;
                     pawn.Content = "Installing… approve the Windows prompt";
-                    int code = await System.Threading.Tasks.Task.Run(() =>
-                    {
-                        try
-                        {
-                            using var p = Process.Start(new ProcessStartInfo("winget",
-                                "install --id namazso.PawnIO --exact --accept-source-agreements --accept-package-agreements") { UseShellExecute = true });
-                            p.WaitForExit();
-                            return p.ExitCode;
-                        }
-                        catch { return -1; }
-                    });
-                    if (code == -1)
-                    {
-                        // No winget on this PC: open the official download page instead.
-                        Process.Start(new ProcessStartInfo("https://pawnio.eu") { UseShellExecute = true });
-                        pawn.Content = "Opened the PawnIO download page";
-                    }
-                    else if (SensorHost.PawnIoInstalled())
-                        pawn.Content = "PawnIO installed ✓ CPU temperature appears within about 15 seconds";
+                    int code = await _dock.InstallPawnIoAsync();
+                    if (code == PawnIoSetup.Ok) pawn.Content = "PawnIO installed ✓ CPU temperature appears within about 15 seconds";
+                    else if (code == PawnIoSetup.RestartNeeded) pawn.Content = "PawnIO installed ✓ Restart the PC once to finish";
+                    else if (code == PawnIoSetup.Declined) { pawn.Content = "Install PawnIO (admin approval needed)"; pawn.IsEnabled = true; }
                     else
                     {
-                        pawn.Content = "Install didn't finish. Try again?";
+                        pawn.Content = "Couldn't install automatically: open the PawnIO download page";
                         pawn.IsEnabled = true;
+                        pawn.Click += (s2, e2) => Process.Start(new ProcessStartInfo("https://pawnio.eu") { UseShellExecute = true });
                     }
                 };
                 _root.Children.Add(pawn);
