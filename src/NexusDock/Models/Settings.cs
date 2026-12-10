@@ -94,6 +94,17 @@ namespace NexusDock.Models
         public bool ShowWindowPreviews { get; set; } = true;
         public bool ShowTaskManager { get; set; } = true;
         public bool ShowPower { get; set; } = false;
+        // Every shortcut in Tools can be switched off. Command Prompt and PowerShell open normally, as
+        // administrator, or ask each time ("Normal" | "Admin" | "Ask").
+        public bool ShowExplorer { get; set; } = true;
+        public bool ShowAllApps { get; set; } = true;
+        public bool ShowRotate { get; set; } = true;
+        public bool ShowSettingsButton { get; set; } = true;
+        public bool ShowPcCare { get; set; } = true;
+        public bool ShowCmd { get; set; } = false;
+        public bool ShowPowerShell { get; set; } = false;
+        public string CmdOpenAs { get; set; } = "Ask";
+        public string PowerShellOpenAs { get; set; } = "Ask";
         public bool ShowStart { get; set; } = true;
         public bool ContextAware { get; set; } = true;
         public List<PanelLayout> Panels { get; set; } = new List<PanelLayout>();

@@ -27,6 +27,45 @@ namespace NexusDock.Services
             catch (Exception ex) { Log.Error("Admin file browser", ex); return false; }
         }
 
+        /// <summary>Opens a console program (Command Prompt, PowerShell) in your user folder, normally or as
+        /// administrator. False if the admin prompt was declined or it couldn't start.</summary>
+        public static bool OpenConsole(string exe, bool admin)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exe)
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                };
+                if (admin) psi.Verb = "runas";
+                Process.Start(psi);
+                return true;
+            }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return false; } // admin prompt declined
+            catch (Exception ex) { Log.Error("Open " + exe, ex); return false; }
+        }
+
+        /// <summary>PowerShell 7 if it's installed, otherwise the Windows PowerShell that comes with Windows.</summary>
+        public static string PowerShellExe()
+        {
+            foreach (var dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+            {
+                try
+                {
+                    var root = System.IO.Path.Combine(dir, "PowerShell");
+                    if (!System.IO.Directory.Exists(root)) continue;
+                    foreach (var sub in System.IO.Directory.GetDirectories(root))
+                    {
+                        var exe = System.IO.Path.Combine(sub, "pwsh.exe");
+                        if (System.IO.File.Exists(exe)) return exe;
+                    }
+                }
+                catch { }
+            }
+            return "powershell.exe";
+        }
+
         public static bool OpenAdminTerminal()
         {
             foreach (var exe in new[] { "wt.exe", "powershell.exe" })

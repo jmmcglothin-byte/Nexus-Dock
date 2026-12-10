@@ -30,6 +30,13 @@ namespace NexusDock.Services
     {
         public const string Repo = "jmmcglothin-byte/Nexus-Dock";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases";
+        /// <summary>"Buy me a coffee": the developer's PayPal.</summary>
+        public const string CoffeeUrl = "COFFEE_URL";
+        public static void OpenCoffee()
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CoffeeUrl) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Error("Open coffee link", ex); }
+        }
         public const string AfterUpdateArg = "--after-update";
 
         private static readonly HttpClient Http = MakeClient();

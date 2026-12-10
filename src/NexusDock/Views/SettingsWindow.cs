@@ -32,9 +32,9 @@ namespace NexusDock.Views
         {
             _dock = dock;
             Title = "Nexus Dock settings · " + Log.BuildLabel;
-            Width = 720;
+            Width = 780;
             Height = 760;
-            MinWidth = 600;
+            MinWidth = 660;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Foreground = Ui.Text;
             FontFamily = Ui.Font;
@@ -43,7 +43,7 @@ namespace NexusDock.Views
             Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/NexusDock.ico"));
             // Sidebar of pages (one per module and topic) + the selected page.
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 200, MaxWidth = 300 });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _nav = new StackPanel { Margin = new Thickness(10, 14, 6, 14) };
             var navScroll = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -111,6 +111,16 @@ namespace NexusDock.Views
             ("General", "General", "\uE713")
         };
         private string _page = "Layout";
+
+        /// <summary>Jumps to a page (by its key in the sidebar list).</summary>
+        public void ShowPage(string key)
+        {
+            if (!PageList.Any(p => p.key == key)) return;
+            _page = key;
+            if (_nav == null) return;
+            _root.Children.Clear();
+            Build();
+        }
         private StackPanel _nav;
 
         private void Build()
@@ -149,7 +159,7 @@ namespace NexusDock.Views
                 var k = key;
                 var row = new StackPanel { Orientation = Orientation.Horizontal };
                 row.Children.Add(new TextBlock { Text = glyph, FontFamily = Ui.Glyphs, FontSize = 14, Width = 24, VerticalAlignment = VerticalAlignment.Center });
-                row.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 240 });
                 var b = Ui.Button("");
                 b.Content = row;
                 b.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -161,6 +171,22 @@ namespace NexusDock.Views
                 b.Click += (s, e) => { _page = k; _root.Children.Clear(); Build(); (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop(); };
                 _nav.Children.Add(b);
             }
+            // Support the developer.
+            var coffee = Ui.Button("");
+            var cRow = new StackPanel { Orientation = Orientation.Horizontal };
+            cRow.Children.Add(new TextBlock { Text = "\u2615", FontFamily = new FontFamily("Segoe UI Emoji"), FontSize = 14, Width = 24, VerticalAlignment = VerticalAlignment.Center });
+            cRow.Children.Add(new TextBlock { Text = "Buy me a coffee", VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold });
+            coffee.Content = cRow;
+            coffee.HorizontalAlignment = HorizontalAlignment.Stretch;
+            coffee.HorizontalContentAlignment = HorizontalAlignment.Left;
+            coffee.Margin = new Thickness(0, 18, 0, 1);
+            coffee.Padding = new Thickness(10, 7, 10, 7);
+            coffee.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10));
+            coffee.Background = new SolidColorBrush(Color.FromArgb(0x1A, 255, 214, 10));
+            coffee.BorderBrush = new SolidColorBrush(Color.FromRgb(255, 214, 10));
+            coffee.ToolTip = "Enjoying Nexus Dock? Support it on PayPal.";
+            coffee.Click += (s, e) => UpdateService.OpenCoffee();
+            _nav.Children.Add(coffee);
         }
 
         /// <summary>Where this module lives (main dock, a floating panel, or hidden), with quick actions and the panel's own size.</summary>
@@ -502,16 +528,31 @@ namespace NexusDock.Views
         {
             Section("Tools and Start");
             ModulePlacement(ModuleIds.Tools, "Show the tools");
-            Hint("Tools always holds File Explorer (normal or admin), All apps, rotate and settings. These are optional:");
-            Toggle("Audio output switcher", S.ShowAudio, v => { S.ShowAudio = v; Changed(); });
-            Toggle("Task Manager button", S.ShowTaskManager, v => { S.ShowTaskManager = v; Changed(); });
-            Toggle("Power button (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => { S.ShowPower = v; Changed(); },
+            Hint("Choose which shortcuts the tools show.");
+            void Tool(string label, bool value, Action<bool> set, string hint = null) =>
+                Toggle(label, value, v => { set(v); Changed(); Rebuild(); }, hint);
+            Tool("File Explorer (normal, or an admin file browser and terminal)", S.ShowExplorer, v => S.ShowExplorer = v);
+            Tool("Command Prompt", S.ShowCmd, v => S.ShowCmd = v);
+            if (S.ShowCmd) OpenAsPills("Command Prompt opens", S.CmdOpenAs, v => S.CmdOpenAs = v);
+            Tool("PowerShell", S.ShowPowerShell, v => S.ShowPowerShell = v,
+                S.ShowPowerShell ? "Uses PowerShell 7 if it's installed, otherwise the Windows PowerShell built into Windows." : null);
+            if (S.ShowPowerShell) OpenAsPills("PowerShell opens", S.PowerShellOpenAs, v => S.PowerShellOpenAs = v);
+            Tool("Task Manager", S.ShowTaskManager, v => S.ShowTaskManager = v);
+            Tool("PC care (clean junk, startup apps, repair Windows)", S.ShowPcCare, v => S.ShowPcCare = v);
+            Tool("All apps", S.ShowAllApps, v => S.ShowAllApps = v);
+            Tool("Audio output switcher", S.ShowAudio, v => S.ShowAudio = v);
+            Tool("Switch horizontal / vertical", S.ShowRotate, v => S.ShowRotate = v);
+            Tool("Power (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => S.ShowPower = v,
                 "Shut down, restart and sign out always ask you to confirm first.");
+            Tool("Settings", S.ShowSettingsButton, v => S.ShowSettingsButton = v,
+                S.ShowSettingsButton ? null : "Settings stay a right-click away on the Nexus Dock icon in the taskbar's notification area.");
             SubSection("Start button");
             ModulePlacement(ModuleIds.Start, "Show the Start button");
         }
 
-
+        private void OpenAsPills(string label, string current, Action<string> set) =>
+            Pills(label, new[] { "Ask", "Normal", "Admin" }, current, v => { set(v); Changed(); },
+                v => v == "Ask" ? "ask each time" : v == "Admin" ? "as administrator" : "normally");
 
         private void PageTaskbar()
         {

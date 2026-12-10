@@ -229,14 +229,21 @@
             <StackPanel x:Name="ModTools" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
                         ToolTip="File Explorer (normal or as administrator)" />
-                
-                <Button Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
+                <Button x:Name="CmdButton" Style="{StaticResource ToolButton}" Content="&#xE756;" Click="Cmd_Click"
+                        ToolTip="Command Prompt" Visibility="Collapsed" />
+                <Button x:Name="PowerShellButton" Style="{StaticResource ToolButton}" Click="PowerShell_Click"
+                        ToolTip="PowerShell" Visibility="Collapsed">
+                    <TextBlock Text="PS" FontFamily="Cascadia Mono, Consolas" FontWeight="Bold" FontSize="11.5" />
+                </Button>
+                <Button x:Name="TaskManagerButton" Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
                         ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
+                <Button x:Name="PcCareButton" Style="{StaticResource ToolButton}" Content="&#xE95E;" Click="PcCare_Click"
+                        ToolTip="PC care: clean junk, startup apps, repair Windows" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
                         ToolTip="All installed apps" />
                 <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click"
                         ToolTip="Switch audio output" Visibility="{Binding AudioVisibility}" />
-                <Button Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
+                <Button x:Name="RotateButton" Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
                 <Button x:Name="PowerButton" Style="{StaticResource ToolButton}" Content="&#xE7E8;" Click="Power_Click"
                         ToolTip="Shut down, restart, sleep, lock or sign out" Visibility="{Binding PowerVisibility}" />
                 <Button x:Name="SettingsButton" Style="{StaticResource ToolButton}" Content="&#xE712;" Click="Settings_Click" ToolTip="Settings" />

@@ -365,6 +365,14 @@ namespace NexusDock.Views
             if (!S.ContextAware && _contextActive) OnContextList(null);
             VM.TaskManagerVisibility = S.ShowTaskManager ? Visibility.Visible : Visibility.Collapsed;
             VM.PowerVisibility = S.ShowPower ? Visibility.Visible : Visibility.Collapsed;
+            static Visibility Vis(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+            ExplorerButton.Visibility = Vis(S.ShowExplorer);
+            CmdButton.Visibility = Vis(S.ShowCmd);
+            PowerShellButton.Visibility = Vis(S.ShowPowerShell);
+            PcCareButton.Visibility = Vis(S.ShowPcCare);
+            AllAppsButton.Visibility = Vis(S.ShowAllApps);
+            RotateButton.Visibility = Vis(S.ShowRotate);
+            SettingsButton.Visibility = Vis(S.ShowSettingsButton);
             VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
             if (!S.ShowRunningApps) { VM.RunningApps.Clear(); VM.RunningVisibility = Visibility.Collapsed; }
             else _ = RefreshRunningAppsAsync();
@@ -1271,10 +1279,18 @@ namespace NexusDock.Views
 
         private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
 
-        public void OpenSettings()
+        public void OpenSettings() => OpenSettings(null);
+
+        public void OpenSettings(string page)
         {
-            if (_settingsWindow != null && _settingsWindow.IsLoaded) { _settingsWindow.Activate(); return; }
+            if (_settingsWindow != null && _settingsWindow.IsLoaded)
+            {
+                if (page != null) _settingsWindow.ShowPage(page);
+                _settingsWindow.Activate();
+                return;
+            }
             _settingsWindow = new SettingsWindow(this);
+            if (page != null) _settingsWindow.ShowPage(page);
             _settingsWindow.Closed += (s, e) => _settingsWindow = null; // let the closed window's memory go
             _settingsWindow.Show();
         }
@@ -1602,6 +1618,60 @@ namespace NexusDock.Views
                 Text = "Windows doesn't allow File Explorer itself to run as administrator, so the admin browser is a file window running with admin rights.",
                 Opacity = 0.55, FontSize = 11, TextWrapping = TextWrapping.Wrap, MaxWidth = 250, Margin = new Thickness(8, 6, 8, 2)
             });
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        // ---------- Command Prompt, PowerShell, PC care ----------
+
+        private void Cmd_Click(object sender, RoutedEventArgs e) =>
+            OpenConsoleTool(CmdButton, "\uE756", "Command Prompt", S.CmdOpenAs, admin => AdminTools.OpenConsole("cmd.exe", admin));
+
+        private void PowerShell_Click(object sender, RoutedEventArgs e) =>
+            OpenConsoleTool(PowerShellButton, "\uE756", "PowerShell", S.PowerShellOpenAs, admin => AdminTools.OpenConsole(AdminTools.PowerShellExe(), admin));
+
+        /// <summary>Opens it straight away when it's set to always open normally or always as administrator;
+        /// otherwise shows a small menu with both.</summary>
+        private void OpenConsoleTool(Button anchor, string glyph, string name, string openAs, Func<bool, bool> open)
+        {
+            void Go(bool admin)
+            {
+                if (!open(admin) && admin) Notify($"Admin approval was declined, so {name} didn't open.");
+            }
+            if (openAs == "Normal") { Go(false); return; }
+            if (openAs == "Admin") { Go(true); return; }
+            var popup = NewPopup(anchor);
+            var stack = new StackPanel { MinWidth = 230 };
+            var normal = MenuButton(glyph, name);
+            normal.Click += (s, a) => { popup.IsOpen = false; Go(false); };
+            var admin = MenuButton("\uE7EF", name + " as administrator");
+            admin.Click += (s, a) => { popup.IsOpen = false; Go(true); };
+            stack.Children.Add(normal);
+            stack.Children.Add(admin);
+            popup.Child = PopupChrome(stack);
+            popup.IsOpen = true;
+        }
+
+        private void PcCare_Click(object sender, RoutedEventArgs e)
+        {
+            var popup = NewPopup(PcCareButton);
+            var stack = new StackPanel { MinWidth = 230 };
+            void Item(string glyph, string text, Action act)
+            {
+                var b = MenuButton(glyph, text);
+                b.Click += (s, a) => { popup.IsOpen = false; act(); };
+                stack.Children.Add(b);
+            }
+            Item("\uE74D", "Clean junk files…", () => new JunkWindow().Show());
+            Item("\uE7B5", "Startup apps…", () => new StartupAppsWindow().Show());
+            Item("\uE90F", "Repair Windows…", () =>
+            {
+                if (MessageBox.Show("This runs Microsoft's own repair tools (DISM, then System File Checker) in an admin window. " +
+                        "It can take 15–30 minutes and is safe to use while you work.\n\nStart now?", "Repair Windows",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && !WindowsRepair.Run())
+                    Notify("Admin approval was declined, so the repair didn't start.");
+            });
+            Item("\uE713", "PC care settings", () => OpenSettings("PcCare"));
             popup.Child = PopupChrome(stack);
             popup.IsOpen = true;
         }
@@ -2091,9 +2161,10 @@ namespace NexusDock.Views
             _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "Nexus Dock · " + Log.BuildLabel, Visible = true };
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
-            menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(OpenSettings));
+            menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(() => OpenSettings()));
             menu.Items.Add("Edit layout (move, detach, combine modules)", null, (s, e) => Dispatcher.Invoke(() => SetEditMode(true)));
             menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
+            menu.Items.Add("\u2615  Buy me a coffee", null, (s, e) => UpdateService.OpenCoffee());
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
             _tray.ContextMenuStrip = menu;
