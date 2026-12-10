@@ -85,6 +85,18 @@ namespace NexusDock.Views
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
             };
             Loaded += (s, e) => PlaceOnScreen();
+            // When the panel changes size (edit grip shown or hidden, modules added, scaled), keep its anchored
+            // corner where it was instead of growing and shrinking from the top-left.
+            SizeChanged += (s, e) =>
+            {
+                if (!IsLoaded || _moving || _resizing || Handle == IntPtr.Zero || !Layout.HasPx) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_moving || _resizing) return;
+                    NexusDock.Services.Monitors.PlaceAnchored(Handle, Layout);
+                    Layout.X = Left; Layout.Y = Top;
+                }), System.Windows.Threading.DispatcherPriority.Render);
+            };
             LocationChanged += (s, e) => { if (IsLoaded && _moving) { Layout.X = Left; Layout.Y = Top; } };
         }
 
@@ -117,22 +129,33 @@ namespace NexusDock.Views
 
         public void PlaceOnScreen()
         {
+            if (Layout.HasPx && Handle != IntPtr.Zero)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (Handle == IntPtr.Zero) return;
+                    NexusDock.Services.Monitors.PlaceAnchored(Handle, Layout);
+                    Layout.X = Left; Layout.Y = Top;
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+                return;
+            }
+            // First placement of a new panel (or one saved by an older version): start from the saved point,
+            // then record it in screen pixels with its anchored corner.
             double w = SystemParameters.VirtualScreenWidth, h = SystemParameters.VirtualScreenHeight;
             double x0 = SystemParameters.VirtualScreenLeft, y0 = SystemParameters.VirtualScreenTop;
             Left = Math.Clamp(Layout.X, x0, Math.Max(x0, x0 + w - Math.Max(ActualWidth, 40)));
             Top = Math.Clamp(Layout.Y, y0, Math.Max(y0, y0 + h - Math.Max(ActualHeight, 40)));
-            // The box above spans all monitors; make sure the panel is actually on one of them.
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (Handle == IntPtr.Zero) return;
-                NexusDock.Services.Monitors.KeepOnScreen(Handle);
+                NexusDock.Services.Monitors.RecordPanel(Handle, Layout, snap: false);
                 Layout.X = Left; Layout.Y = Top;
             }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         // ---------- edit mode: grip to move, rotate and dissolve ----------
 
-        private bool _moving;
+        private bool _moving, _resizing;
 
         private StackPanel BuildGrip()
         {
@@ -152,6 +175,7 @@ namespace NexusDock.Views
                 _moving = true;
                 try { DragMove(); } catch { }
                 _moving = false;
+                NexusDock.Services.Monitors.RecordPanel(Handle, Layout, snap: true);
                 Layout.X = Left; Layout.Y = Top;
                 _dock.SaveSettings();
                 e.Handled = true;
@@ -209,6 +233,7 @@ namespace NexusDock.Views
             Native.POINT origin = default;
             t.DragStarted += (s, e) =>
             {
+                _resizing = true;   // the handle follows the cursor, so the top-left stays put while dragging
                 start = Layout.Scale <= 0 ? 1 : Layout.Scale;
                 baseSize = Math.Max(120, Math.Max(ActualWidth, ActualHeight) / start);
                 Native.GetCursorPos(out origin);
@@ -222,7 +247,16 @@ namespace NexusDock.Views
                 Layout.Scale = next;
                 ApplyScale(next);
             };
-            t.DragCompleted += (s, e) => _dock.SaveSettings();
+            t.DragCompleted += (s, e) =>
+            {
+                _resizing = false;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    NexusDock.Services.Monitors.RecordPanel(Handle, Layout, snap: true);
+                    Layout.X = Left; Layout.Y = Top;
+                    _dock.SaveSettings();
+                }), System.Windows.Threading.DispatcherPriority.Render);
+            };
             return t;
         }
     }

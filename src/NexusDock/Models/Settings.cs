@@ -33,6 +33,15 @@ namespace NexusDock.Models
         public double X { get; set; } = 200;   // floating panels only, in screen units (DIPs)
         public double Y { get; set; } = 200;
         public double Scale { get; set; } = 1.0;   // floating panels have their own size, 0.5 .. 2
+        // Where the panel's visible edges sit, in screen pixels, and which corner it holds on to when its size
+        // changes (a panel parked in the bottom-right corner stays flush there when the grip appears or it grows).
+        public bool HasPx { get; set; }
+        public int PxLeft { get; set; }
+        public int PxTop { get; set; }
+        public int PxRight { get; set; }
+        public int PxBottom { get; set; }
+        public bool AnchorRight { get; set; }
+        public bool AnchorBottom { get; set; }
         public List<string> Modules { get; set; } = new List<string>();
     }
 
