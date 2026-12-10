@@ -298,7 +298,7 @@ namespace NexusDock.Views
             Width = 440; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Ui.Panel; Foreground = Ui.Text; FontFamily = Ui.Font;
-            ShowInTaskbar = true; Topmost = true;
+            ShowInTaskbar = true; Topmost = false;   // opened by you, so it doesn't need to sit over everything
             SourceInitialized += (s, e) => Ui.Glass(this, false);
             Closing += (s, e) => _cancel.Cancel();
 

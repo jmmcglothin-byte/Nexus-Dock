@@ -37,7 +37,8 @@ namespace NexusDock.Views
         /// <summary>Looks for a newer build. Manual checks always answer; automatic ones stay quiet unless there's an update.</summary>
         public async Task CheckForUpdatesAsync(bool manual)
         {
-            if (_updateWindow != null) { _updateWindow.Activate(); return; }
+            if (_updateWindow != null) { if (manual) _updateWindow.Activate(); return; }
+            if (manual && _pendingUpdate != null) { ShowUpdateWindow(_pendingUpdate); return; }
             if (UpdateService.CurrentBuild == 0)
             {
                 if (manual) MessageBox.Show("This is a local test build, so it can't update itself.", "Nexus Dock");
@@ -59,8 +60,50 @@ namespace NexusDock.Views
             if (!manual && info.Build == S.SkippedBuild) return;
             Log.Info($"Update available: build {info.Build}");
 
+            if (!manual)
+            {
+                // Found by the automatic check: don't take over the screen. A notification you can click, and the
+                // Settings button turns yellow until you look at it.
+                _pendingUpdate = info;
+                MarkUpdateWaiting(true);
+                NotifyClick($"Nexus Dock {info.Version} is ready. Click here to install it, or use the yellow Settings button on the dock whenever you like.",
+                    () => ShowUpdateWindow(info));
+                return;
+            }
+            ShowUpdateWindow(info);
+        }
+
+        private UpdateInfo _pendingUpdate;
+
+        /// <summary>The Settings button (and the tray menu) show that an update is waiting.</summary>
+        private void MarkUpdateWaiting(bool waiting)
+        {
+            try
+            {
+                SettingsButton.ClearValue(ForegroundProperty);
+                SettingsButton.ToolTip = "Settings";
+                if (waiting && _pendingUpdate != null)
+                {
+                    SettingsButton.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 214, 10));
+                    SettingsButton.ToolTip = $"Nexus Dock {_pendingUpdate.Version} is ready: click to see it";
+                }
+                if (_updateMenuItem != null)
+                    _updateMenuItem.Text = waiting && _pendingUpdate != null ? $"Install update ({_pendingUpdate.Version})" : "Check for updates";
+            }
+            catch (Exception ex) { Log.Error("Update marker", ex); }
+        }
+
+        private void ShowUpdateWindow(UpdateInfo info)
+        {
+            if (_updateWindow != null) { _updateWindow.Activate(); return; }
             _updateWindow = new UpdateWindow(info, UpdateService.CurrentBuild);
-            _updateWindow.Closed += (s, e) => _updateWindow = null;
+            _updateWindow.Closed += (s, e) =>
+            {
+                _updateWindow = null;
+                // You've seen it: back to normal. It's still there under Check for updates.
+                _pendingUpdate = null;
+                MarkUpdateWaiting(false);
+            };
             _updateWindow.Skipped += () => { S.SkippedBuild = info.Build; SaveSettings(); };
             _updateWindow.Downloaded += exe =>
             {

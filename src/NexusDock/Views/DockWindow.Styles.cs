@@ -95,10 +95,9 @@ namespace NexusDock.Views
             if (S.AddonUpdateOffered == build && build != 0) return;
             S.AddonUpdateOffered = build;
             SaveSettings();
-            var r = MessageBox.Show("SignalRGB is using an older Nexus Dock add-on, so the Frosted neon glass can only follow its edge colors.\n\n" +
-                "Update the add-on now? SignalRGB will open and ask you to approve it. If SignalRGB still shows the old version afterwards, restart SignalRGB.",
-                "Nexus Dock", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (r == MessageBoxResult.Yes) SignalRgbService.OpenAddonInstall();
+            // A notification, not a window in front of what you're doing.
+            NotifyClick("A newer Nexus Dock add-on for SignalRGB is available (it lets the whole Frosted neon glass follow SignalRGB). " +
+                "Click here to update it; SignalRGB will ask you to approve.", SignalRgbService.OpenAddonInstall);
         }
 
         /// <summary>Frosted neon: paints the color field behind the icons (about 30 times a second).</summary>

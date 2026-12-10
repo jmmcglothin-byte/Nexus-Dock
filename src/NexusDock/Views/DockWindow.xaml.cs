@@ -1326,7 +1326,12 @@ namespace NexusDock.Views
             ApplySettings();
         }
 
-        private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+        private void Settings_Click(object sender, RoutedEventArgs e)
+        {
+            // While an update is waiting, the (yellow) Settings button opens it.
+            if (_pendingUpdate != null) { ShowUpdateWindow(_pendingUpdate); return; }
+            OpenSettings();
+        }
 
         public void OpenSettings() => OpenSettings(null);
 
@@ -2191,8 +2196,19 @@ namespace NexusDock.Views
             return b;
         }
 
+        private WinForms.ToolStripMenuItem _updateMenuItem;
+        private Action _balloonAction;
+
+        /// <summary>A notification that does something when it's clicked.</summary>
+        public void NotifyClick(string text, Action onClick)
+        {
+            try { _tray?.ShowBalloonTip(8000, "Nexus Dock", text, WinForms.ToolTipIcon.Info); _balloonAction = onClick; }
+            catch { }
+        }
+
         public void Notify(string text, bool warning = false)
         {
+            _balloonAction = null;
             try { _tray?.ShowBalloonTip(4000, "Nexus Dock", text, warning ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.None); }
             catch { }
         }
@@ -2212,12 +2228,13 @@ namespace NexusDock.Views
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(() => OpenSettings()));
             menu.Items.Add("Edit layout (move, detach, combine modules)", null, (s, e) => Dispatcher.Invoke(() => SetEditMode(true)));
-            menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
+            _updateMenuItem = (WinForms.ToolStripMenuItem)menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
             menu.Items.Add("\u2615  Buy me a coffee", null, (s, e) => UpdateService.OpenCoffee());
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, e) => Dispatcher.Invoke(ToggleDock);
+            _tray.BalloonTipClicked += (s, e) => Dispatcher.Invoke(() => { var act = _balloonAction; _balloonAction = null; act?.Invoke(); });
         }
 
         public void Quit()
