@@ -83,20 +83,9 @@ namespace NexusDock.Views
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+                HwndSource.FromHwnd(Handle).AddHook(KeepEdgeOnResize);
             };
             Loaded += (s, e) => PlaceOnScreen();
-            // When the panel changes size (edit grip shown or hidden, modules added, scaled), keep its anchored
-            // corner where it was instead of growing and shrinking from the top-left.
-            SizeChanged += (s, e) =>
-            {
-                if (!IsLoaded || _moving || _resizing || Handle == IntPtr.Zero || !Layout.HasPx) return;
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (_moving || _resizing) return;
-                    NexusDock.Services.Monitors.PlaceAnchored(Handle, Layout);
-                    Layout.X = Left; Layout.Y = Top;
-                }), System.Windows.Threading.DispatcherPriority.Render);
-            };
             LocationChanged += (s, e) => { if (IsLoaded && _moving) { Layout.X = Left; Layout.Y = Top; } };
         }
 
@@ -153,6 +142,47 @@ namespace NexusDock.Views
             }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
+        // ---------- growing and shrinking from the right side ----------
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct WINDOWPOS { public IntPtr hwnd, after; public int x, y, cx, cy; public uint flags; }
+
+        /// <summary>A panel on the right side of its screen grows and shrinks to the left (its right edge stays put);
+        /// on the left side it grows to the right. Same for bottom and top. Done as Windows resizes the window, so
+        /// the edge never moves, not even for a frame: the edit grip appearing or disappearing, modules added,
+        /// running apps opening and closing.</summary>
+        private IntPtr KeepEdgeOnResize(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_WINDOWPOSCHANGING = 0x0046;
+            const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2;
+            if (msg != WM_WINDOWPOSCHANGING || _moving || _resizing || lParam == IntPtr.Zero) return IntPtr.Zero;
+            try
+            {
+                var wp = System.Runtime.InteropServices.Marshal.PtrToStructure<WINDOWPOS>(lParam);
+                if ((wp.flags & SWP_NOSIZE) != 0 || !Native.GetWindowRect(hwnd, out var r)) return IntPtr.Zero;
+                int curW = r.Right - r.Left, curH = r.Bottom - r.Top;
+                if (wp.cx == curW && wp.cy == curH) return IntPtr.Zero;
+                // A real move (somewhere new) is left alone; only a resize in place is re-anchored.
+                if ((wp.flags & SWP_NOMOVE) == 0 && (wp.x != r.Left || wp.y != r.Top)) return IntPtr.Zero;
+                bool right, bottom;
+                if (Layout.HasPx) { right = Layout.AnchorRight; bottom = Layout.AnchorBottom; }
+                else
+                {
+                    var b = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+                    right = (r.Left + r.Right) / 2 > b.Left + b.Width / 2;
+                    bottom = (r.Top + r.Bottom) / 2 > b.Top + b.Height / 2;
+                }
+                int x = right ? r.Right - wp.cx : r.Left;
+                int y = bottom ? r.Bottom - wp.cy : r.Top;
+                if (x == r.Left && y == r.Top) return IntPtr.Zero;
+                wp.x = x; wp.y = y; wp.flags &= ~SWP_NOMOVE;
+                System.Runtime.InteropServices.Marshal.StructureToPtr(wp, lParam, false);
+                NexusDock.Services.Log.Info($"Panel {string.Join("+", Layout.Modules)}: {curW}x{curH} -> {wp.cx}x{wp.cy}, kept the {(right ? "right" : "left")}/{(bottom ? "bottom" : "top")} edge");
+            }
+            catch (Exception ex) { NexusDock.Services.Log.Error("Panel resize anchor", ex); }
+            return IntPtr.Zero;
+        }
+
         // ---------- edit mode: grip to move, rotate and dissolve ----------
 
         private bool _moving, _resizing;
@@ -177,6 +207,7 @@ namespace NexusDock.Views
                 _moving = false;
                 NexusDock.Services.Monitors.RecordPanel(Handle, Layout, snap: true);
                 Layout.X = Left; Layout.Y = Top;
+                NexusDock.Services.Log.Info($"Panel {string.Join("+", Layout.Modules)} placed at {Layout.PxLeft},{Layout.PxTop}-{Layout.PxRight},{Layout.PxBottom}, holds the {(Layout.AnchorRight ? "right" : "left")}/{(Layout.AnchorBottom ? "bottom" : "top")} edge");
                 _dock.SaveSettings();
                 e.Handled = true;
             };
