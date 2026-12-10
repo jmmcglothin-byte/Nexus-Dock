@@ -544,8 +544,7 @@ namespace NexusDock.Views
             Tool("Switch horizontal / vertical", S.ShowRotate, v => S.ShowRotate = v);
             Tool("Power (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => S.ShowPower = v,
                 "Shut down, restart and sign out always ask you to confirm first.");
-            Tool("Settings", S.ShowSettingsButton, v => S.ShowSettingsButton = v,
-                S.ShowSettingsButton ? null : "Settings stay a right-click away on the Nexus Dock icon in the taskbar's notification area.");
+            Hint("The Settings button always stays in Tools, so settings are never hard to find.");
             SubSection("Start button");
             ModulePlacement(ModuleIds.Start, "Show the Start button");
         }

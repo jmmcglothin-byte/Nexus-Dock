@@ -372,7 +372,7 @@ namespace NexusDock.Views
             PcCareButton.Visibility = Vis(S.ShowPcCare);
             AllAppsButton.Visibility = Vis(S.ShowAllApps);
             RotateButton.Visibility = Vis(S.ShowRotate);
-            SettingsButton.Visibility = Vis(S.ShowSettingsButton);
+            SettingsButton.Visibility = Visibility.Visible; // always there, so settings can't get lost
             VM.StartVisibility = S.ShowStart ? Visibility.Visible : Visibility.Collapsed;
             if (!S.ShowRunningApps) { VM.RunningApps.Clear(); VM.RunningVisibility = Visibility.Collapsed; }
             else _ = RefreshRunningAppsAsync();

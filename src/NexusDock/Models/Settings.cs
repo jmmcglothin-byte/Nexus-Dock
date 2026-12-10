@@ -99,7 +99,6 @@ namespace NexusDock.Models
         public bool ShowExplorer { get; set; } = true;
         public bool ShowAllApps { get; set; } = true;
         public bool ShowRotate { get; set; } = true;
-        public bool ShowSettingsButton { get; set; } = true;
         public bool ShowPcCare { get; set; } = true;
         public bool ShowCmd { get; set; } = false;
         public bool ShowPowerShell { get; set; } = false;
