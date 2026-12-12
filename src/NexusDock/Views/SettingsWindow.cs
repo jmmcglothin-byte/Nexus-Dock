@@ -605,7 +605,7 @@ namespace NexusDock.Views
         {
             Section("General");
             SubSection("Startup");
-            Toggle("Start Nexus Dock with Windows", S.StartWithWindows, v => { S.StartWithWindows = v; Changed(); });
+            Toggle("Start Nexus Dock with Windows", StartupService.StartsWithWindows(), v => { StartupService.SetStartWithWindows(v); S.StartWithWindows = v; Changed(); });
 
             SubSection("Updates");
             _root.Children.Add(new TextBlock

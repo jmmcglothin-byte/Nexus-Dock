@@ -53,6 +53,7 @@ namespace NexusDock.Services
 
         public static int Run()
         {
+            using var quit = QuitSignal.Listen(() => _quitAsked = true, reset: false);
             Log.Info("Sensor helper starting");
             UpdateService.RememberExe();
             // Already running as admin: set up the sign-in task now, so this PC never asks for admin again.
@@ -91,6 +92,12 @@ namespace NexusDock.Services
                     var wait = server.WaitForConnectionAsync();
                     while (!wait.Wait(2000))
                     {
+                        if (_quitAsked)
+                        {
+                            Log.Info("Sensor helper exiting: asked by the installer");
+                            computer.Close();
+                            return 0;
+                        }
                         if (UpdateService.ExeReplaced())
                         {
                             Log.Info("Sensor helper exiting: Nexus Dock was updated");
@@ -111,7 +118,7 @@ namespace NexusDock.Services
                     }
 
                     using var writer = new StreamWriter(server, new UTF8Encoding(false)) { AutoFlush = true };
-                    while (server.IsConnected && !UpdateService.ExeReplaced())
+                    while (server.IsConnected && !UpdateService.ExeReplaced() && !_quitAsked)
                     {
                         computer.Accept(visitor);
                         var data = Read(computer);
@@ -159,6 +166,7 @@ namespace NexusDock.Services
             }
         }
 
+        private static volatile bool _quitAsked;
         public const string DockMutexName = "Local\\NexusDock_Dock";
 
         /// <summary>Every 10 minutes: memory before and after a full clean-up of the helper's own data, so the log

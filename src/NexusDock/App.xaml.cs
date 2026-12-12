@@ -10,6 +10,7 @@ namespace NexusDock
     public partial class App : Application
     {
         private Mutex _instance;
+        private EventWaitHandle _quit;
         private DockWindow _dock;
 
         protected override void OnStartup(StartupEventArgs e)
@@ -18,6 +19,11 @@ namespace NexusDock
             if (e.Args.Contains("--sensors", StringComparer.OrdinalIgnoreCase))
             {
                 Environment.Exit(RunSensorHelper());
+                return;
+            }
+            if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
+            {
+                Environment.Exit(QuitSignal.Run());
                 return;
             }
             if (e.Args.Contains("--install-pawnio", StringComparer.OrdinalIgnoreCase))
@@ -84,6 +90,8 @@ namespace NexusDock
             var settings = SettingsStore.Load();
             _dock = new DockWindow(settings);
             _dock.Show();
+            // The installer / uninstaller asks the dock to close properly (taskbar back, helper stopped).
+            _quit = QuitSignal.Listen(() => Dispatcher.BeginInvoke(new Action(() => { Log.Info("Closing: asked by the installer"); _dock?.Quit(); })), reset: true);
         }
 
         private static int RunSensorHelper()

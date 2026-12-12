@@ -52,7 +52,7 @@ jobs:
           }
           $lines = git log --no-merges --format="- %s" $range
           if (-not $lines) { $lines = git log -1 --format="- %s" }
-          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`nDownload **NexusDock.zip** below, extract it, and run NexusDock.exe. Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**. If you already have Nexus Dock, it updates itself."
+          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`n**New here?** Download **NexusDockSetup.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. Prefer no installer? **NexusDock.zip** is the portable version. If you already have Nexus Dock, it updates itself."
           Set-Content -Path notes.md -Value $notes -Encoding utf8
           Get-Content notes.md
           exit 0
@@ -98,6 +98,17 @@ jobs:
           Compress-Archive -Path zipdir/NexusDock -DestinationPath dist/NexusDock.zip -Force
           Get-ChildItem dist | Format-Table Name, Length
 
+      - name: Build the installer
+        if: steps.dupe.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          $v = "${{ steps.ver.outputs.version }}" -replace '-test',''
+          & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer\NexusDock.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v4
         if: steps.dupe.outputs.skip != 'true'
         with:
@@ -116,6 +127,7 @@ jobs:
           prerelease: true
           make_latest: false
           files: |
+            dist/NexusDockSetup.exe
             dist/NexusDock.zip
           body: "Test build, not offered as an update."
 
@@ -128,6 +140,7 @@ jobs:
           name: Nexus Dock ${{ steps.ver.outputs.version }}
           make_latest: true
           files: |
+            dist/NexusDockSetup.exe
             dist/NexusDock.zip
             dist/NexusDock.exe
             dist/NexusDock.js

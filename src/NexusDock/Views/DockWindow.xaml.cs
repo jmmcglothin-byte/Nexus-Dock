@@ -401,7 +401,8 @@ namespace NexusDock.Views
             _lightsWereStreaming = true;
             RenderLights();
 
-            StartupService.SetStartWithWindows(S.StartWithWindows);
+            // Windows' own startup list is the truth (the installer sets it too); the setting just mirrors it.
+            S.StartWithWindows = StartupService.StartsWithWindows();
             if (_modulesReady) ApplyModuleLayout();
             Dispatcher.BeginInvoke(new Action(Reposition), DispatcherPriority.Loaded);
         }
