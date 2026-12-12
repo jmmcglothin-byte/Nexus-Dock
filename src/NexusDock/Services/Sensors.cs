@@ -59,8 +59,8 @@ namespace NexusDock.Services
             // Already running as admin: set up the sign-in task now, so this PC never asks for admin again.
             try
             {
-                if (!StartupService.SensorTaskExists())
-                    Log.Info("Sensor sign-in task created: " + (StartupService.InstallSensorTask() == 0 ? "yes" : "failed"));
+                if (!StartupService.SensorTaskIsOurs())
+                    Log.Info("Sensor sign-in task set to this copy: " + (StartupService.InstallSensorTask() == 0 ? "yes" : "failed"));
             }
             catch (Exception ex) { Log.Error("Sensor task", ex); }
             Computer computer = OpenComputer();
@@ -410,13 +410,15 @@ namespace NexusDock.Services
             string exe = Environment.ProcessPath;
             try
             {
-                // Preferred: the scheduled task (no UAC prompt), created from Settings > Startup.
+                // Preferred: the scheduled task (no UAC prompt). If it starts a different copy (an old portable one,
+                // before installing), ask for admin once instead: this copy's helper then points the task at itself.
+                if (!StartupService.SensorTaskIsOurs()) throw new InvalidOperationException("The sign-in task starts another copy: " + (StartupService.SensorTaskTarget() ?? "none"));
                 var task = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"NexusDockSensors\"")
                 { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
                 task.WaitForExit(5000);
                 if (task.ExitCode == 0) { Log.Info("Sensor helper started via scheduled task"); return; }
             }
-            catch (Exception ex) { Log.Error("schtasks run failed", ex); }
+            catch (Exception ex) { Log.Info("Sensor helper: " + ex.Message); }
 
             try
             {

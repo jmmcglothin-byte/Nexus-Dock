@@ -40,7 +40,7 @@ namespace NexusDock.Services
             Log.Info("PawnIO install starting");
             if (SensorHost.PawnIoInstalled()) { Log.Info("PawnIO already installed"); return Ok; }
             // The helper that would otherwise ask for admin at every sign-in: set that up too while we're elevated.
-            try { if (!StartupService.SensorTaskExists()) StartupService.InstallSensorTask(); } catch { }
+            try { if (!StartupService.SensorTaskIsOurs()) StartupService.InstallSensorTask(); } catch { }
 
             int code = -1;
             try

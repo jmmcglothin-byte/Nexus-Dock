@@ -36,6 +36,29 @@ namespace NexusDock.Services
             catch { return false; }
         }
 
+        /// <summary>The program the sign-in task for the temperature helper starts (null if there's no task).</summary>
+        public static string SensorTaskTarget()
+        {
+            try
+            {
+                var p = Process.Start(new ProcessStartInfo("schtasks.exe", $"/query /tn \"{TaskName}\" /xml")
+                { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+                string xml = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(5000);
+                if (p.ExitCode != 0) return null;
+                var m = System.Text.RegularExpressions.Regex.Match(xml, "<Command>(.*?)</Command>", System.Text.RegularExpressions.RegexOptions.Singleline);
+                return m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim().Trim('"') : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>True when the sign-in task exists and starts this copy of Nexus Dock.</summary>
+        public static bool SensorTaskIsOurs()
+        {
+            var t = SensorTaskTarget();
+            return t != null && string.Equals(System.IO.Path.GetFullPath(t), System.IO.Path.GetFullPath(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool SensorTaskExists()
         {
             try
