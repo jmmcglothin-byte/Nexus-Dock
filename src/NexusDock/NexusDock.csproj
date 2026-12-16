@@ -9,12 +9,13 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>NexusDock</AssemblyName>
+    <AssemblyName>SpectraDock</AssemblyName>
     <RootNamespace>NexusDock</RootNamespace>
     <ApplicationIcon>Assets\NexusDock.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.1.0</Version>
-    <Product>Nexus Dock</Product>
+    <Product>SpectraDock</Product>
+    <AssemblyTitle>SpectraDock</AssemblyTitle>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

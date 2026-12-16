@@ -21,7 +21,7 @@ namespace NexusDock.Services
             catch (Exception ex) { Log.Error("Start with Windows", ex); }
         }
 
-        /// <summary>True when Nexus Dock is in Windows' startup list. If the entry points at a copy that no longer
+        /// <summary>True when SpectraDock is in Windows' startup list. If the entry points at a copy that no longer
         /// exists (moved or reinstalled), it's pointed at this one.</summary>
         public static bool StartsWithWindows()
         {
@@ -52,7 +52,7 @@ namespace NexusDock.Services
             catch { return null; }
         }
 
-        /// <summary>True when the sign-in task exists and starts this copy of Nexus Dock.</summary>
+        /// <summary>True when the sign-in task exists and starts this copy of SpectraDock.</summary>
         public static bool SensorTaskIsOurs()
         {
             var t = SensorTaskTarget();

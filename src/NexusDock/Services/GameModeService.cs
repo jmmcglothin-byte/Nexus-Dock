@@ -20,7 +20,7 @@ namespace NexusDock.Services
         public string ActiveProcess { get; private set; }
 
         private static readonly HashSet<string> Ignore = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "explorer", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "LockApp", "TextInputHost", "NexusDock" };
+        { "explorer", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "LockApp", "TextInputHost", "NexusDock", "SpectraDock" };
 
         public GameModeService(Func<IntPtr[]> ownWindows)
         {

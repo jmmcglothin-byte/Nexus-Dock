@@ -170,7 +170,7 @@ namespace NexusDock.Services
         // Fetched once from the site (its large touch icon if it has one, otherwise its favicon) and saved in
         // %AppData%\NexusDock\icons so they show instantly and offline afterwards.
 
-        private static readonly string IconDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NexusDock", "icons");
+        private static string IconDir => Path.Combine(Log.Folder, "icons");
         private static readonly HttpClient Http = MakeClient();
 
         private static HttpClient MakeClient()

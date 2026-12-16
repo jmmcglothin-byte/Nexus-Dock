@@ -31,7 +31,7 @@ namespace NexusDock.Views
         public SettingsWindow(DockWindow dock)
         {
             _dock = dock;
-            Title = "Nexus Dock settings · " + Log.BuildLabel;
+            Title = "SpectraDock settings · " + Log.BuildLabel;
             Width = 780;
             Height = 760;
             MinWidth = 660;
@@ -184,7 +184,7 @@ namespace NexusDock.Views
             coffee.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10));
             coffee.Background = new SolidColorBrush(Color.FromArgb(0x1A, 255, 214, 10));
             coffee.BorderBrush = new SolidColorBrush(Color.FromRgb(255, 214, 10));
-            coffee.ToolTip = "Enjoying Nexus Dock? Support it on PayPal.";
+            coffee.ToolTip = "Enjoying SpectraDock? Support it on PayPal.";
             coffee.Click += (s, e) => UpdateService.OpenCoffee();
             _nav.Children.Add(coffee);
         }
@@ -232,7 +232,7 @@ namespace NexusDock.Views
             var resetLayout = Ui.Button("Reset layout");
             resetLayout.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, "Put every module back in the main dock in its original order?", "Nexus Dock", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                if (MessageBox.Show(this, "Put every module back in the main dock in its original order?", "SpectraDock", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
                 { _dock.ResetLayout(); Rebuild(); }
             };
             layoutButtons.Children.Add(edit);
@@ -352,10 +352,10 @@ namespace NexusDock.Views
                 install.Click += (s, e) =>
                 {
                     if (SignalRgbService.OpenAddonInstall())
-                        MessageBox.Show(this, "SignalRGB will open and ask to install the Nexus Dock add-on. Approve it, " +
-                            "then \"Nexus Dock\" appears under Devices. Place it on your layout like any other device.\n\n" +
+                        MessageBox.Show(this, "SignalRGB will open and ask to install the SpectraDock add-on. Approve it, " +
+                            "then \"SpectraDock\" appears under Devices. Place it on your layout like any other device.\n\n" +
                             "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
-                            "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Information);
+                            "SpectraDock", MessageBoxButton.OK, MessageBoxImage.Information);
                     else install.Content = "Couldn't open SignalRGB. Is it installed?";
                 };
                 _root.Children.Add(install);
@@ -587,7 +587,7 @@ namespace NexusDock.Views
                 if (MessageBox.Show(this, "This runs Microsoft's own repair tools (DISM, then System File Checker) in an admin window. " +
                         "It can take 15–30 minutes and is safe to use while you work.\n\nStart now?", "Repair Windows",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && !WindowsRepair.Run())
-                    MessageBox.Show(this, "Admin approval was declined, so the repair didn't start.", "Nexus Dock");
+                    MessageBox.Show(this, "Admin approval was declined, so the repair didn't start.", "SpectraDock");
             };
             care.Children.Add(junk);
             care.Children.Add(startup);
@@ -605,7 +605,7 @@ namespace NexusDock.Views
         {
             Section("General");
             SubSection("Startup");
-            Toggle("Start Nexus Dock with Windows", StartupService.StartsWithWindows(), v => { StartupService.SetStartWithWindows(v); S.StartWithWindows = v; Changed(); });
+            Toggle("Start SpectraDock with Windows", StartupService.StartsWithWindows(), v => { StartupService.SetStartWithWindows(v); S.StartWithWindows = v; Changed(); });
 
             SubSection("Updates");
             _root.Children.Add(new TextBlock
@@ -655,16 +655,16 @@ namespace NexusDock.Views
             var export = Ui.Button("Export settings…");
             export.Click += (s, e) =>
             {
-                var dlg = new Microsoft.Win32.SaveFileDialog { FileName = "NexusDock-backup.json", Filter = "Nexus Dock backup|*.json" };
+                var dlg = new Microsoft.Win32.SaveFileDialog { FileName = "SpectraDock-backup.json", Filter = "SpectraDock backup|*.json" };
                 if (dlg.ShowDialog(this) == true) { SettingsStore.Export(S, dlg.FileName); export.Content = "Exported ✓"; }
             };
             var import = Ui.Button("Import settings…");
             import.Click += (s, e) =>
             {
-                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Nexus Dock backup|*.json" };
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "SpectraDock backup|*.json" };
                 if (dlg.ShowDialog(this) != true) return;
                 try { _dock.ReplaceSettings(SettingsStore.Import(dlg.FileName)); Rebuild(); }
-                catch (Exception ex) { MessageBox.Show(this, "That backup couldn't be loaded: " + ex.Message, "Nexus Dock"); }
+                catch (Exception ex) { MessageBox.Show(this, "That backup couldn't be loaded: " + ex.Message, "SpectraDock"); }
             };
             var logs = Ui.Button("Open log folder");
             logs.Click += (s, e) => Process.Start(new ProcessStartInfo("explorer.exe", Log.Folder) { UseShellExecute = true });
@@ -682,7 +682,7 @@ namespace NexusDock.Views
             if (_srgbStatus == null) return;
             if (!S.SignalRgbEnabled) { _srgbStatus.Text = "● Off: the dock uses its own colors"; _srgbStatus.Foreground = Ui.Dim; }
             else if (_dock.SignalRgbStreaming) { _srgbStatus.Text = "● Connected: SignalRGB is driving the dock" + (_dock.SignalRgbProtocol == 2 ? " (add-on 1.2.0 with the Glass zone)" : _dock.SignalRgbProtocol == 1 ? ". The add-on is an older version without the Glass zone: click \"Add or update in SignalRGB\"." : ""); _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)); }
-            else { _srgbStatus.Text = "● Waiting for SignalRGB. Add the add-on below if you have not yet, and check Nexus Dock is enabled under Devices."; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
+            else { _srgbStatus.Text = "● Waiting for SignalRGB. Add the add-on below if you have not yet, and check SpectraDock is enabled under Devices."; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
         }
 
         // =====================================================================
@@ -893,7 +893,7 @@ namespace NexusDock.Views
             del.Padding = new Thickness(10, 3, 10, 3);
             del.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, $"Delete the list \"{list.Name}\"? Your apps stay installed.", "Nexus Dock",
+                if (MessageBox.Show(this, $"Delete the list \"{list.Name}\"? Your apps stay installed.", "SpectraDock",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 S.Lists.Remove(list);
                 if (S.ActiveList == list.Id) S.ActiveList = Settings.TopListId;

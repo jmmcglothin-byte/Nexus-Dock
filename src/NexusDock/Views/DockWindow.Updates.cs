@@ -41,7 +41,7 @@ namespace NexusDock.Views
             if (manual && _pendingUpdate != null) { ShowUpdateWindow(_pendingUpdate); return; }
             if (UpdateService.CurrentBuild == 0)
             {
-                if (manual) MessageBox.Show("This is a local test build, so it can't update itself.", "Nexus Dock");
+                if (manual) MessageBox.Show("This is a local test build, so it can't update itself.", "SpectraDock");
                 return;
             }
             UpdateInfo info;
@@ -49,7 +49,7 @@ namespace NexusDock.Views
             catch (Exception ex)
             {
                 Log.Error("Update check", ex);
-                if (manual) MessageBox.Show("Couldn't check for updates.\n\n" + ex.Message, "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                if (manual) MessageBox.Show("Couldn't check for updates.\n\n" + ex.Message, "SpectraDock", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (info == null)
@@ -66,7 +66,7 @@ namespace NexusDock.Views
                 // Settings button turns yellow until you look at it.
                 _pendingUpdate = info;
                 MarkUpdateWaiting(true);
-                NotifyClick($"Nexus Dock {info.Version} is ready. Click here to install it, or use the yellow Settings button on the dock whenever you like.",
+                NotifyClick($"SpectraDock {info.Version} is ready. Click here to install it, or use the yellow Settings button on the dock whenever you like.",
                     () => ShowUpdateWindow(info));
                 return;
             }
@@ -116,7 +116,7 @@ namespace NexusDock.Views
                         new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut }));
                     turn.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(360, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(3.3))));
                     spin.BeginAnimation(System.Windows.Media.RotateTransform.AngleProperty, turn);
-                    SettingsButton.ToolTip = $"Nexus Dock {_pendingUpdate.Version} is ready: click to see it";
+                    SettingsButton.ToolTip = $"SpectraDock {_pendingUpdate.Version} is ready: click to see it";
                 }
                 if (_updateMenuItem != null)
                     _updateMenuItem.Text = waiting && _pendingUpdate != null ? $"Install update ({_pendingUpdate.Version})" : "Check for updates";
@@ -146,9 +146,9 @@ namespace NexusDock.Views
                 catch (Exception ex)
                 {
                     Log.Error("Installing update", ex);
-                    var r = MessageBox.Show("The update downloaded, but Nexus Dock couldn't replace its own file (" + ex.Message +
+                    var r = MessageBox.Show("The update downloaded, but SpectraDock couldn't replace its own file (" + ex.Message +
                         ").\n\nThis can happen if it's in a protected folder like Program Files. Open the download page to update by hand?",
-                        "Nexus Dock", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                        "SpectraDock", MessageBoxButton.YesNo, MessageBoxImage.Warning);
                     if (r == MessageBoxResult.Yes)
                         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(info.PageUrl) { UseShellExecute = true });
                 }

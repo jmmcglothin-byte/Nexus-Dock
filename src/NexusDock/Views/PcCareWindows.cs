@@ -168,7 +168,7 @@ namespace NexusDock.Views
                     bool ok = StartupManager.SetEnabled(item, v);
                     if (!ok)
                     {
-                        MessageBox.Show(this, "Windows didn't allow that change (admin approval was needed or declined).", "Nexus Dock");
+                        MessageBox.Show(this, "Windows didn't allow that change (admin approval was needed or declined).", "SpectraDock");
                         _ = LoadAsync();
                     }
                 });

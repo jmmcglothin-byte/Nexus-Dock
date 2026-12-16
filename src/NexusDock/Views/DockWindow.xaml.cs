@@ -420,7 +420,7 @@ namespace NexusDock.Views
                 S.SignalRgbLightsAddonOffered = true;
                 SaveSettings();
                 if (SignalRgbService.OpenAddonInstall())
-                    Notify("SignalRGB is opening to add Nexus Dock. Approve the add-on there, then find \"Nexus Dock\" under Devices.");
+                    Notify("SignalRGB is opening to add SpectraDock. Approve the add-on there, then find \"SpectraDock\" under Devices.");
             }
         }
 
@@ -853,7 +853,7 @@ namespace NexusDock.Views
             catch (Exception ex)
             {
                 Log.Error("Uninstall", ex);
-                MessageBox.Show(this, "The uninstall didn't finish: " + ex.Message, "Nexus Dock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "The uninstall didn't finish: " + ex.Message, "SpectraDock", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
@@ -1101,9 +1101,9 @@ namespace NexusDock.Views
         /// <summary>Asked once per PC: the CPU temperature needs PawnIO, so offer to install it (one admin prompt).</summary>
         private void OfferPawnIo()
         {
-            var r = MessageBox.Show("To show the CPU temperature on this PC, Nexus Dock needs PawnIO, a free, signed driver " +
+            var r = MessageBox.Show("To show the CPU temperature on this PC, SpectraDock needs PawnIO, a free, signed driver " +
                 "used by LibreHardwareMonitor and other hardware monitors.\n\nInstall it now? Windows will ask for admin approval once, " +
-                "then it installs quietly from PawnIO's official release.", "Nexus Dock: CPU temperature",
+                "then it installs quietly from PawnIO's official release.", "SpectraDock: CPU temperature",
                 MessageBoxButton.YesNo, MessageBoxImage.Information);
             if (r == MessageBoxResult.Yes) _ = InstallPawnIoAsync();
             else Notify("You can install PawnIO any time from Settings › Gauges and alerts.");
@@ -1630,7 +1630,7 @@ namespace NexusDock.Views
                 b.Click += (s, a) =>
                 {
                     popup.IsOpen = false;
-                    if (confirm != null && MessageBox.Show(this, confirm, "Nexus Dock", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    if (confirm != null && MessageBox.Show(this, confirm, "SpectraDock", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return;
                     act();
                 };
@@ -2203,14 +2203,14 @@ namespace NexusDock.Views
         /// <summary>A notification that does something when it's clicked.</summary>
         public void NotifyClick(string text, Action onClick)
         {
-            try { _tray?.ShowBalloonTip(8000, "Nexus Dock", text, WinForms.ToolTipIcon.Info); _balloonAction = onClick; }
+            try { _tray?.ShowBalloonTip(8000, "SpectraDock", text, WinForms.ToolTipIcon.Info); _balloonAction = onClick; }
             catch { }
         }
 
         public void Notify(string text, bool warning = false)
         {
             _balloonAction = null;
-            try { _tray?.ShowBalloonTip(4000, "Nexus Dock", text, warning ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.None); }
+            try { _tray?.ShowBalloonTip(4000, "SpectraDock", text, warning ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.None); }
             catch { }
         }
 
@@ -2224,7 +2224,7 @@ namespace NexusDock.Views
             }
             catch (Exception ex) { Log.Error("Tray icon", ex); }
 
-            _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "Nexus Dock · " + Log.BuildLabel, Visible = true };
+            _tray = new WinForms.NotifyIcon { Icon = icon ?? System.Drawing.SystemIcons.Application, Text = "SpectraDock · " + Log.BuildLabel, Visible = true };
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(() => OpenSettings()));
@@ -2232,7 +2232,7 @@ namespace NexusDock.Views
             _updateMenuItem = (WinForms.ToolStripMenuItem)menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
             menu.Items.Add("\u2615  Buy me a coffee", null, (s, e) => UpdateService.OpenCoffee());
             menu.Items.Add(new WinForms.ToolStripSeparator());
-            menu.Items.Add("Quit Nexus Dock", null, (s, e) => Dispatcher.Invoke(Quit));
+            menu.Items.Add("Quit SpectraDock", null, (s, e) => Dispatcher.Invoke(Quit));
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, e) => Dispatcher.Invoke(ToggleDock);
             _tray.BalloonTipClicked += (s, e) => Dispatcher.Invoke(() => { var act = _balloonAction; _balloonAction = null; act?.Invoke(); });

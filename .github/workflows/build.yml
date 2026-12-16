@@ -1,4 +1,4 @@
-name: Build NexusDock.exe
+name: Build SpectraDock
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
           }
           $lines = git log --no-merges --format="- %s" $range
           if (-not $lines) { $lines = git log -1 --format="- %s" }
-          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`n**New here?** Download **NexusDockSetup.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. Prefer no installer? **NexusDock.zip** is the portable version. If you already have Nexus Dock, it updates itself."
+          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`n**New here?** Download **SpectraDockSetup.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. Prefer no installer? **SpectraDock.zip** is the portable version. Already using SpectraDock (or Nexus Dock, its old name)? It updates itself."
           Set-Content -Path notes.md -Value $notes -Encoding utf8
           Get-Content notes.md
           exit 0
@@ -70,7 +70,7 @@ jobs:
           $names = gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].name'
           $max = -1
           foreach ($n in $names) {
-            if ($n -match ("^Nexus Dock " + [regex]::Escape($base) + "\.(\d+)$")) { $max = [math]::Max($max, [int]$Matches[1]) }
+            if ($n -match ("^(Nexus Dock|SpectraDock) " + [regex]::Escape($base) + "\.(\d+)$")) { $max = [math]::Max($max, [int]$Matches[2]) }
           }
           $version = "$base.$($max + 1)"
           if ("${{ github.ref_name }}" -ne "main") { $version = "$version-test" }
@@ -91,11 +91,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item publish/NexusDock.exe dist/
+          Copy-Item publish/SpectraDock.exe dist/
+          # The same exe under its old name, for copies from before the rename (their updater looks for NexusDock.exe).
+          Copy-Item publish/SpectraDock.exe dist/NexusDock.exe
           Copy-Item src/NexusDock/Plugin/NexusDock.js dist/
-          New-Item -ItemType Directory -Force -Path zipdir/NexusDock | Out-Null
-          Copy-Item dist/NexusDock.exe, dist/NexusDock.js, "Read me first.txt" zipdir/NexusDock/
-          Compress-Archive -Path zipdir/NexusDock -DestinationPath dist/NexusDock.zip -Force
+          New-Item -ItemType Directory -Force -Path zipdir/SpectraDock | Out-Null
+          Copy-Item dist/SpectraDock.exe, dist/NexusDock.js, "Read me first.txt" zipdir/SpectraDock/
+          Compress-Archive -Path zipdir/SpectraDock -DestinationPath dist/SpectraDock.zip -Force
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Build the installer
@@ -105,14 +107,14 @@ jobs:
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           $v = "${{ steps.ver.outputs.version }}" -replace '-test',''
-          & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer\NexusDock.iss
+          & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer\SpectraDock.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem dist | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         if: steps.dupe.outputs.skip != 'true'
         with:
-          name: NexusDock
+          name: SpectraDock
           path: dist/*
 
       # Test builds: a pre-release under a "test-" tag. The dock's updater only looks at "build-" releases that
@@ -123,12 +125,12 @@ jobs:
         with:
           tag_name: test-${{ github.run_number }}
           target_commitish: ${{ github.ref_name }}
-          name: Nexus Dock ${{ steps.ver.outputs.version }} (test)
+          name: SpectraDock ${{ steps.ver.outputs.version }} (test)
           prerelease: true
           make_latest: false
           files: |
-            dist/NexusDockSetup.exe
-            dist/NexusDock.zip
+            dist/SpectraDockSetup.exe
+            dist/SpectraDock.zip
           body: "Test build, not offered as an update."
 
       - name: Publish a release with the exe
@@ -137,11 +139,12 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           target_commitish: ${{ github.ref_name }}
-          name: Nexus Dock ${{ steps.ver.outputs.version }}
+          name: SpectraDock ${{ steps.ver.outputs.version }}
           make_latest: true
           files: |
-            dist/NexusDockSetup.exe
-            dist/NexusDock.zip
+            dist/SpectraDockSetup.exe
+            dist/SpectraDock.zip
+            dist/SpectraDock.exe
             dist/NexusDock.exe
             dist/NexusDock.js
           body_path: notes.md

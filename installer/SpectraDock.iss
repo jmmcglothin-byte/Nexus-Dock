@@ -1,7 +1,7 @@
-; Nexus Dock installer (Inno Setup 6).
-; Built by the GitHub workflow:  ISCC /DAppVersion=40.2.3 /DSourceDir=..\dist installer\NexusDock.iss
+; SpectraDock installer (Inno Setup 6). Formerly Nexus Dock.
+; Built by the GitHub workflow:  ISCC /DAppVersion=40.2.3 /DSourceDir=..\dist installer\SpectraDock.iss
 ; Installs for the current Windows account only (no admin needed), so the dock's own updater can keep
-; replacing NexusDock.exe in place.
+; replacing SpectraDock.exe in place.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -10,9 +10,9 @@
   #define SourceDir "..\dist"
 #endif
 
-#define AppName "Nexus Dock"
-#define AppExe "NexusDock.exe"
-#define AppUrl "https://github.com/jmmcglothin-byte/Nexus-Dock"
+#define AppName "SpectraDock"
+#define AppExe "SpectraDock.exe"
+#define AppUrl "https://github.com/jmmcglothin-byte/SpectraDock"
 
 [Setup]
 ; Never change AppId: it's how Windows recognises updates and the uninstaller across versions (and a rename).
@@ -29,12 +29,14 @@ DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
+; Installs to the new folder even over a Nexus Dock install (the old folder is cleaned up below).
+UsePreviousAppDir=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 OutputDir=..\dist
-OutputBaseFilename=NexusDockSetup
+OutputBaseFilename=SpectraDockSetup
 SetupIconFile=..\src\NexusDock\Assets\NexusDock.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -47,11 +49,11 @@ CloseApplications=no
 RestartApplications=no
 
 [Messages]
-WelcomeLabel2=This will install [name/ver] on your computer.%n%nIf Nexus Dock is running, it will be closed first and your taskbar put back. Your settings are kept.
-FinishedLabel=Nexus Dock is installed. It updates itself from now on.
+WelcomeLabel2=This will install [name/ver] on your computer.%n%nIf SpectraDock (or Nexus Dock) is running, it will be closed first and your taskbar put back. Your settings are kept.
+FinishedLabel=SpectraDock is installed. It updates itself from now on.
 
 [Tasks]
-Name: "startup"; Description: "Start Nexus Dock when I sign in to Windows"; GroupDescription: "Options:"
+Name: "startup"; Description: "Start SpectraDock when I sign in to Windows"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"; Flags: unchecked
 
 [Files]
@@ -59,7 +61,7 @@ Source: "{#SourceDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\NexusDock.js"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "A dock for Windows with live temps, app lists and SignalRGB lighting"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "The dock for gaming PCs: live temps, app lists and SignalRGB lighting"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
@@ -68,16 +70,24 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "NexusDock"; Flags: deletevalue; Tasks: not startup
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start Nexus Dock now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start SpectraDock now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 ; Close the dock properly (taskbar back, sensor helper stopped) before its files are removed.
 Filename: "{app}\{#AppExe}"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitDock"
 
+[InstallDelete]
+; From before the rename: the old program folder and shortcuts (settings move over by themselves).
+Type: filesandordirs; Name: "{localappdata}\Programs\Nexus Dock"
+Type: files; Name: "{autoprograms}\Nexus Dock.lnk"
+Type: files; Name: "{autodesktop}\Nexus Dock.lnk"
+Type: files; Name: "{app}\NexusDock.exe"
+
 [UninstallDelete]
 ; Left over by the self-updater.
+Type: files; Name: "{app}\SpectraDock.old.exe"
 Type: files; Name: "{app}\NexusDock.old.exe"
-Type: files; Name: "{app}\NexusDock.new.exe"
+Type: files; Name: "{app}\NexusDock.exe"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -114,10 +124,13 @@ begin
   end;
   if CurUninstallStep = usPostUninstall then
   begin
-    SettingsDir := ExpandConstant('{userappdata}\NexusDock');
+    SettingsDir := ExpandConstant('{userappdata}\SpectraDock');
     if DirExists(SettingsDir) and not UninstallSilent() then
-      if MsgBox('Also remove your Nexus Dock settings (your app lists, layout and look)?' + #13#10#13#10 +
+      if MsgBox('Also remove your SpectraDock settings (your app lists, layout and look)?' + #13#10#13#10 +
                 'Choose No to keep them in case you install it again.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
         DelTree(SettingsDir, True, True, True);
+        DelTree(ExpandConstant('{userappdata}\NexusDock'), True, True, True);
+      end;
   end;
 end;

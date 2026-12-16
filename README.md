@@ -1,14 +1,16 @@
-# Nexus Dock
+# SpectraDock
 
-A frosted-glass dock for Windows 11 in teal and yellow, with live CPU/GPU/RAM gauges, app lists, and SignalRGB lighting.
+The dock for gaming PCs: a frosted-glass Windows 11 dock with live CPU/GPU/RAM temperatures, context-aware app lists, a per-app sound mixer, and full SignalRGB lighting. *(Formerly SpectraDock.)*
 
 ## Install
 
-1. Open the latest release on this repo's **Releases** page and download `NexusDock.exe`.
-2. Run it. Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**.
-3. Approve the admin prompt. It starts the small sensor helper that reads temperatures. To stop seeing the prompt at every startup, open **Settings → Temperatures and alerts → Skip the admin prompt at startup** once.
+1. Open the latest release on this repo's **Releases** page and download `SpectraDockSetup.exe`.
+2. Run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. No admin rights are needed to install.
+3. The first time it starts, approve the admin prompt once. It sets up the small sensor helper that reads temperatures, and you won't be asked again. If your PC needs the free PawnIO driver for CPU temperatures, SpectraDock offers to install it.
 
-Settings are saved in `%AppData%\NexusDock\`, along with a log file to check if something misbehaves.
+It updates itself from then on. Prefer no installer? `SpectraDock.zip` is the portable version.
+
+Settings are saved in `%AppData%\SpectraDock\`, along with a log file to check if something misbehaves. Coming from SpectraDock? Your settings move over automatically.
 
 ## Using it
 
@@ -39,8 +41,8 @@ Settings are saved in `%AppData%\NexusDock\`, along with a log file to check if 
 
 ### SignalRGB setup
 1. Turn on **Settings → SignalRGB → SignalRGB control**.
-2. Click **Install the Nexus Dock plugin**, then restart SignalRGB.
-3. In SignalRGB, *Nexus Dock* shows up under Devices. Place it on your layout. If you flip the dock, set the device's **Dock layout** to match.
+2. Click **Install the SpectraDock plugin**, then restart SignalRGB.
+3. In SignalRGB, *SpectraDock* shows up under Devices. Place it on your layout. If you flip the dock, set the device's **Dock layout** to match.
 
 The plugin sends colors only to `127.0.0.1` (this PC).
 

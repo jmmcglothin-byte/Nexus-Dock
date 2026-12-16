@@ -12,7 +12,7 @@ namespace NexusDock.Services
     public class UpdateInfo
     {
         public int Build { get; set; }
-        /// <summary>"40.2" from the release title "Nexus Dock 40.2"; older releases give "build 39".</summary>
+        /// <summary>"40.2" from the release title "SpectraDock 40.2"; older releases give "build 39".</summary>
         public string Version { get; set; }
         public string Title { get; set; }
         public string Notes { get; set; }
@@ -22,13 +22,15 @@ namespace NexusDock.Services
     }
 
     /// <summary>
-    /// Checks the GitHub releases of Nexus-Dock for a newer build, downloads its NexusDock.exe, swaps it in next to the
+    /// Checks SpectraDock's GitHub releases for a newer build, downloads its SpectraDock.exe, swaps it in next to the
     /// running one and restarts. Windows lets a running exe be renamed (not overwritten), so the old one becomes
     /// NexusDock.old.exe and is deleted on the next start.
     /// </summary>
     public static class UpdateService
     {
-        public const string Repo = "jmmcglothin-byte/Nexus-Dock";
+        public const string Repo = "jmmcglothin-byte/SpectraDock";
+        /// <summary>The name before the rename, used until GitHub has the new one (GitHub forwards old names after a rename).</summary>
+        public const string OldRepo = "jmmcglothin-byte/Nexus-Dock";
         public const string ReleasesPage = "https://github.com/" + Repo + "/releases";
         /// <summary>"Buy me a coffee": the developer's PayPal.</summary>
         public const string CoffeeUrl = "https://www.paypal.com/ncp/payment/TES6S9YUFE3PW";
@@ -44,7 +46,7 @@ namespace NexusDock.Services
         private static HttpClient MakeClient()
         {
             var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            c.DefaultRequestHeaders.UserAgent.ParseAdd("NexusDock-Updater");
+            c.DefaultRequestHeaders.UserAgent.ParseAdd("SpectraDock-Updater");
             c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
             return c;
         }
@@ -56,9 +58,15 @@ namespace NexusDock.Services
         public static async Task<UpdateInfo> CheckAsync()
         {
             // Read the recent releases and take the highest build number, rather than trusting GitHub's "latest" label.
-            using var resp = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=15");
+            var resp = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=15");
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
-                throw new InvalidOperationException("No public releases found. The Nexus-Dock repository on GitHub needs to be public for the updater to see it.");
+            {
+                resp.Dispose();
+                resp = await Http.GetAsync($"https://api.github.com/repos/{OldRepo}/releases?per_page=15");
+            }
+            using var _ = resp;
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                throw new InvalidOperationException("No public releases found. The SpectraDock repository on GitHub needs to be public for the updater to see it.");
             resp.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
             JsonElement r = default;
@@ -71,15 +79,17 @@ namespace NexusDock.Services
             }
             if (build <= CurrentBuild || CurrentBuild == 0) return null;
 
-            var exe = r.GetProperty("assets").EnumerateArray()
-                .FirstOrDefault(a => string.Equals(a.GetProperty("name").GetString(), "NexusDock.exe", StringComparison.OrdinalIgnoreCase));
+            // SpectraDock.exe; releases made before the rename (and the copy kept for older versions) are NexusDock.exe.
+            var assets = r.GetProperty("assets").EnumerateArray().ToList();
+            var exe = assets.FirstOrDefault(a => string.Equals(a.GetProperty("name").GetString(), "SpectraDock.exe", StringComparison.OrdinalIgnoreCase));
+            if (exe.ValueKind == JsonValueKind.Undefined)
+                exe = assets.FirstOrDefault(a => string.Equals(a.GetProperty("name").GetString(), "NexusDock.exe", StringComparison.OrdinalIgnoreCase));
             if (exe.ValueKind == JsonValueKind.Undefined) return null;
             return new UpdateInfo
             {
                 Build = build,
                 Title = r.TryGetProperty("name", out var nm) ? nm.GetString() : $"build-{build}",
-                Version = r.TryGetProperty("name", out var vn) && (vn.GetString() ?? "").StartsWith("Nexus Dock ")
-                    ? vn.GetString().Substring("Nexus Dock ".Length) : $"build {build}",
+                Version = VersionFrom(r.TryGetProperty("name", out var vn) ? vn.GetString() : null) ?? $"build {build}",
                 Notes = r.TryGetProperty("body", out var b) ? b.GetString() : "",
                 ExeUrl = exe.GetProperty("browser_download_url").GetString(),
                 ExeSize = exe.GetProperty("size").GetInt64(),
@@ -87,13 +97,22 @@ namespace NexusDock.Services
             };
         }
 
-        private static string UpdateDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexusDock", "update");
+        /// <summary>"SpectraDock 40.3.0" or (before the rename) "Nexus Dock 40.2.3" -> the version number.</summary>
+        private static string VersionFrom(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            foreach (var p in new[] { "SpectraDock ", "Nexus Dock " })
+                if (name.StartsWith(p)) return name.Substring(p.Length);
+            return null;
+        }
+
+        private static string UpdateDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpectraDock", "update");
 
         /// <summary>Downloads the new exe and checks it's complete. Returns its path.</summary>
         public static async Task<string> DownloadAsync(UpdateInfo info, IProgress<double> progress, CancellationToken ct)
         {
             Directory.CreateDirectory(UpdateDir);
-            string file = Path.Combine(UpdateDir, $"NexusDock-build-{info.Build}.exe");
+            string file = Path.Combine(UpdateDir, $"SpectraDock-build-{info.Build}.exe");
             using (var resp = await Http.GetAsync(info.ExeUrl, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 resp.EnsureSuccessStatusCode();

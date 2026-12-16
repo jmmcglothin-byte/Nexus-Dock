@@ -245,7 +245,7 @@ namespace NexusDock.Views
                 Foreground = Brushes.White, Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
             reset.Click += (s, e) =>
             {
-                if (MessageBox.Show("Put every module back in the main dock in its original order?", "Nexus Dock", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                if (MessageBox.Show("Put every module back in the main dock in its original order?", "SpectraDock", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
                     ResetLayout();
             };
             var row = new StackPanel { Orientation = Orientation.Horizontal };

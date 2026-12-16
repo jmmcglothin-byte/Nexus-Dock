@@ -294,7 +294,7 @@ namespace NexusDock.Views
 
         public UpdateWindow(NexusDock.Services.UpdateInfo info, int current)
         {
-            Title = "Nexus Dock update";
+            Title = "SpectraDock update";
             Width = 440; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Ui.Panel; Foreground = Ui.Text; FontFamily = Ui.Font;

@@ -71,12 +71,32 @@ namespace NexusDock.Services
         }
 
         private static readonly object Gate = new object();
+        private static bool _moved;
+
+        private static void CopyAll(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var f in Directory.GetFiles(from)) { string t = Path.Combine(to, Path.GetFileName(f)); if (!File.Exists(t)) File.Copy(f, t); }
+            foreach (var d in Directory.GetDirectories(from)) CopyAll(d, Path.Combine(to, Path.GetFileName(d)));
+        }
 
         public static string Folder
         {
             get
             {
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NexusDock");
+                string root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string dir = Path.Combine(root, "SpectraDock");
+                if (!_moved)
+                {
+                    _moved = true;
+                    // Renamed from Nexus Dock: bring the settings, lists, icons and log along the first time.
+                    string old = Path.Combine(root, "NexusDock");
+                    try { if (!Directory.Exists(dir) && Directory.Exists(old)) Directory.Move(old, dir); }
+                    catch
+                    {
+                        try { CopyAll(old, dir); } catch { }
+                    }
+                }
                 Directory.CreateDirectory(dir);
                 return dir;
             }

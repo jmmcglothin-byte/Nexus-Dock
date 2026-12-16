@@ -32,7 +32,7 @@ namespace NexusDock.Views
             _dock = dock;
             Layout = layout;
             DataContext = dataContext;
-            Title = "Nexus Dock panel";
+            Title = "SpectraDock panel";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.WidthAndHeight;

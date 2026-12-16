@@ -31,7 +31,7 @@ namespace NexusDock.Services
 
         private static readonly HashSet<string> SkipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "NexusDock", "SignalRgb", "SignalRgbLauncher", "conhost", "dwm", "ctfmon", "sihost", "fontdrvhost",
+            "NexusDock", "SpectraDock", "SignalRgb", "SignalRgbLauncher", "conhost", "dwm", "ctfmon", "sihost", "fontdrvhost",
             "TextInputHost", "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "RuntimeBroker",
             "SecurityHealthSystray", "smartscreen", "msedgewebview2", "Widgets", "WidgetService", "PhoneExperienceHost",
             "CrossDeviceResume", "LockApp", "SystemSettings", "ApplicationFrameHost", "explorer"

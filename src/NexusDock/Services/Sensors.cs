@@ -100,7 +100,7 @@ namespace NexusDock.Services
                         }
                         if (UpdateService.ExeReplaced())
                         {
-                            Log.Info("Sensor helper exiting: Nexus Dock was updated");
+                            Log.Info("Sensor helper exiting: SpectraDock was updated");
                             computer.Close();
                             return 0;
                         }

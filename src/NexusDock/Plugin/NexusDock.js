@@ -1,6 +1,6 @@
-// Nexus Dock — SignalRGB network add-on.
+// SpectraDock — SignalRGB network add-on.
 //
-// Makes the Nexus Dock app on this PC show up in SignalRGB as a lighting device with four zones:
+// Makes the SpectraDock app on this PC show up in SignalRGB as a lighting device with four zones:
 //   * Edge strip     — 48 LEDs around the dock's neon border
 //   * App underglow  — 12 LEDs, one under each app slot
 //   * Gauge rings    — 3 LEDs for the CPU, GPU and RAM rings
@@ -8,13 +8,13 @@
 // Every frame the colors under each LED on your SignalRGB layout are sent to the dock over UDP on
 // 127.0.0.1:47555 (this computer only; nothing leaves your PC).
 //
-// Install: Nexus Dock > Settings > SignalRGB > "Install the Nexus Dock plugin", or copy this file to
+// Install: SpectraDock > Settings > SignalRGB > "Install the SpectraDock plugin", or copy this file to
 // %USERPROFILE%\Documents\WhirlwindFX\Plugins and restart SignalRGB.
 
-export function Name() { return "Nexus Dock"; }
-export function Version() { return "1.2.0"; }
+export function Name() { return "SpectraDock"; }
+export function Version() { return "1.3.0"; }
 export function Type() { return "network"; }
-export function Publisher() { return "Nexus Dock"; }
+export function Publisher() { return "SpectraDock"; }
 export function Size() { return [48, 8]; }
 export function DefaultPosition() { return [40, 120]; }
 export function DefaultScale() { return 6.0; }
@@ -103,15 +103,15 @@ function buildLayout() {
 		device.setSize([w, h]);
 		device.setControllableLeds(names, positions);
 	} catch (e) {
-		log("Nexus Dock: layout setup failed: " + e);
+		log("SpectraDock: layout setup failed: " + e);
 	}
 }
 
 export function Initialize() {
-	try { device.setName("Nexus Dock"); } catch (e) { /* cosmetic */ }
+	try { device.setName("SpectraDock"); } catch (e) { /* cosmetic */ }
 	try { device.addFeature("udp"); } catch (e) { /* older runtimes expose udp globally */ }
 	buildLayout();
-	log("Nexus Dock: streaming " + leds.length + " LEDs to " + DOCK_IP + ":" + DOCK_PORT);
+	log("SpectraDock: streaming " + leds.length + " LEDs to " + DOCK_IP + ":" + DOCK_PORT);
 }
 
 export function ondockLayoutChanged() { buildLayout(); }
@@ -144,7 +144,7 @@ export function Shutdown() {
 
 function DockController() {
 	this.id = "nexus-dock-local";
-	this.name = "Nexus Dock";
+	this.name = "SpectraDock";
 	this.ip = DOCK_IP;
 	this.port = DOCK_PORT;
 }
@@ -154,7 +154,7 @@ export function DiscoveryService() {
 	this.announced = false;
 
 	this.Initialize = function () {
-		try { service.log("Nexus Dock: discovery started"); } catch (e) { /* ignore */ }
+		try { service.log("SpectraDock: discovery started"); } catch (e) { /* ignore */ }
 	};
 
 	this.Update = function () {
@@ -163,9 +163,9 @@ export function DiscoveryService() {
 		try { ctrl = service.getController("nexus-dock-local"); } catch (e) { ctrl = undefined; }
 		if (!ctrl) {
 			ctrl = new DockController();
-			try { service.addController(ctrl); } catch (e) { service.log("Nexus Dock: addController failed: " + e); return; }
+			try { service.addController(ctrl); } catch (e) { service.log("SpectraDock: addController failed: " + e); return; }
 		}
-		try { service.announceController(ctrl); this.announced = true; } catch (e) { service.log("Nexus Dock: announce failed: " + e); }
+		try { service.announceController(ctrl); this.announced = true; } catch (e) { service.log("SpectraDock: announce failed: " + e); }
 	};
 
 	this.Discovered = function () { /* no network scanning needed */ };

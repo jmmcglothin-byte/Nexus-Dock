@@ -47,7 +47,7 @@ namespace NexusDock.Services
         public static Settings Import(string path)
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options);
-            if (s == null) throw new InvalidDataException("That file isn't a Nexus Dock backup.");
+            if (s == null) throw new InvalidDataException("That file isn't a SpectraDock backup.");
             return Normalize(s);
         }
 

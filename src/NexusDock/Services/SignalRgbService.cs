@@ -128,7 +128,7 @@ namespace NexusDock.Services
 
         // ---------- plugin install ----------
 
-        public const string AddonRepo = "https://github.com/jmmcglothin-byte/NexusDock-Lights";
+        public const string AddonRepo = "https://github.com/jmmcglothin-byte/SpectraDock-Lights";
 
         /// <summary>
         /// SignalRGB only loads network devices from add-ons, so this opens SignalRGB's own add-on installer

@@ -96,7 +96,7 @@ namespace NexusDock.Views
             S.AddonUpdateOffered = build;
             SaveSettings();
             // A notification, not a window in front of what you're doing.
-            NotifyClick("A newer Nexus Dock add-on for SignalRGB is available (it lets the whole Frosted neon glass follow SignalRGB). " +
+            NotifyClick("A newer SpectraDock add-on for SignalRGB is available (it lets the whole Frosted neon glass follow SignalRGB). " +
                 "Click here to update it; SignalRGB will ask you to approve.", () => SignalRgbService.OpenAddonInstall());
         }
 

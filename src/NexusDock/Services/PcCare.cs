@@ -208,7 +208,7 @@ namespace NexusDock.Services
             "Microsoft", "Windows", "Packages", "Temp", "Programs", "Common Files", "Microsoft Shared", "Intel", "AMD", "NVIDIA",
             "NVIDIA Corporation", "Google", "Mozilla", "Apple", "Adobe", "Steam", "Valve", "Package Cache", "Installer",
             "WindowsApps", "Application Data", "Desktop", "Documents", "Downloads", "Microsoft.NET", "dotnet", "Default",
-            "Comms", "Publishers", "ssh", "regid.1991-06.com.microsoft", "USOShared", "Nexus Dock", "NexusDock", "WhirlwindFX"
+            "Comms", "Publishers", "ssh", "regid.1991-06.com.microsoft", "USOShared", "Nexus Dock", "NexusDock", "SpectraDock", "WhirlwindFX"
         };
 
         public static List<Leftover> Find(UninstallInfo info, string exePath)
@@ -509,7 +509,7 @@ namespace NexusDock.Services
         {
             try
             {
-                string script = "title Nexus Dock - Repair Windows & echo Step 1 of 2: DISM is checking the Windows image (this can take 10-20 minutes)... & " +
+                string script = "title SpectraDock - Repair Windows & echo Step 1 of 2: DISM is checking the Windows image (this can take 10-20 minutes)... & " +
                                 "DISM /Online /Cleanup-Image /RestoreHealth & echo. & echo Step 2 of 2: System File Checker... & sfc /scannow & " +
                                 "echo. & echo Done. You can close this window. A restart is recommended if anything was repaired. & pause";
                 Process.Start(new ProcessStartInfo("cmd.exe", "/c " + script) { UseShellExecute = true, Verb = "runas" });

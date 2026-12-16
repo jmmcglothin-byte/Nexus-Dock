@@ -85,7 +85,7 @@ namespace NexusDock.Services
         private static string DownloadSetup()
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("NexusDock");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("SpectraDock");
             var json = http.GetStringAsync("https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest").GetAwaiter().GetResult();
             using var doc = JsonDocument.Parse(json);
             string url = null, name = null;
@@ -99,7 +99,7 @@ namespace NexusDock.Services
                 }
             }
             if (url == null) { Log.Error("No PawnIO installer in the latest release", null); return null; }
-            string dir = Path.Combine(Path.GetTempPath(), "NexusDock");
+            string dir = Path.Combine(Path.GetTempPath(), "SpectraDock");
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "PawnIO_setup.exe");
             var bytes = http.GetByteArrayAsync(url).GetAwaiter().GetResult();

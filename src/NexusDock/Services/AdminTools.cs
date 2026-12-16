@@ -113,7 +113,7 @@ namespace NexusDock.Services
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show("Couldn't open " + Path.GetFileName(f) + ":\n" + ex.Message, "Nexus Dock",
+                        MessageBox.Show("Couldn't open " + Path.GetFileName(f) + ":\n" + ex.Message, "SpectraDock",
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 }

@@ -104,7 +104,7 @@ namespace NexusDock.Services
         /// <summary>A stand-in .html file whose icon is the default browser's.</summary>
         private static string BrowserIconPath()
         {
-            string f = Path.Combine(Path.GetTempPath(), "NexusDock-browser.html");
+            string f = Path.Combine(Path.GetTempPath(), "SpectraDock-browser.html");
             try { if (!File.Exists(f)) File.WriteAllText(f, ""); } catch { }
             return f;
         }
@@ -309,7 +309,7 @@ namespace NexusDock.Services
             catch (Exception ex)
             {
                 Log.Error("Launch failed: " + path, ex);
-                MessageBox.Show("Couldn't open " + Path.GetFileName(path) + ".\n\n" + ex.Message, "Nexus Dock",
+                MessageBox.Show("Couldn't open " + Path.GetFileName(path) + ".\n\n" + ex.Message, "SpectraDock",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -335,7 +335,7 @@ namespace NexusDock.Services
         private static readonly HashSet<string> SeedIgnore = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "explorer.exe", "rundll32.exe", "mmc.exe", "cmd.exe", "conhost.exe", "control.exe", "SystemSettings.exe",
-            "Taskmgr.exe", "msiexec.exe", "setup.exe", "install.exe", "unins000.exe", "Update.exe", "NexusDock.exe",
+            "Taskmgr.exe", "msiexec.exe", "setup.exe", "install.exe", "unins000.exe", "Update.exe", "NexusDock.exe", "SpectraDock.exe",
             "dllhost.exe", "regedit.exe", "notepad.exe", "consent.exe", "ApplicationFrameHost.exe"
         };
 
