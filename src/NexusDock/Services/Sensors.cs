@@ -41,7 +41,12 @@ namespace NexusDock.Services
 
         private class UpdateVisitor : IVisitor
         {
-            public void VisitComputer(IComputer computer) => computer.Traverse(this);
+            public void VisitComputer(IComputer computer)
+            {
+                // The motherboard is used only for fallback CPU temperature.
+                foreach (var h in computer.Hardware)
+                    if (h.HardwareType != HardwareType.Motherboard) h.Accept(this);
+            }
             public void VisitHardware(IHardware hardware)
             {
                 hardware.Update();
@@ -121,7 +126,7 @@ namespace NexusDock.Services
                     while (server.IsConnected && !UpdateService.ExeReplaced() && !_quitAsked)
                     {
                         computer.Accept(visitor);
-                        var data = Read(computer);
+                        var data = Read(computer, visitor);
                         if (!logged) { logged = true; LogInventory(computer, data, pawnAtOpen); }
                         writer.WriteLine(JsonSerializer.Serialize(data));
                         Thread.Sleep(1000);
@@ -282,7 +287,7 @@ namespace NexusDock.Services
             catch { return false; }
         }
 
-        private static SensorData Read(Computer computer)
+        private static SensorData Read(Computer computer, UpdateVisitor visitor)
         {
             var d = new SensorData();
             IHardware cpu = null, gpu = null, mem = null;
@@ -310,7 +315,7 @@ namespace NexusDock.Services
                         ?? temps.OrderByDescending(s => s.Value).FirstOrDefault();
                 d.CpuTemp = pick?.Value;
                 d.CpuNeedsPawnIo = d.CpuTemp == null && !PawnIoInstalled();
-                if (d.CpuTemp == null) BackupCpuTemp(computer, d);
+                if (d.CpuTemp == null) BackupCpuTemp(computer, d, visitor);
                 d.CpuLoad = AllSensors(cpu).FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "CPU Total")?.Value;
                 var clocks = AllSensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && s.Value > 0).ToList();
                 if (clocks.Count > 0) d.CpuClockGhz = clocks.Average(s => s.Value.Value) / 1000.0;
@@ -351,10 +356,12 @@ namespace NexusDock.Services
 
         /// <summary>When the processor's own sensor can't be read (an unsupported or very new CPU, or no PawnIO yet):
         /// first the motherboard's CPU sensor, then Windows' ACPI thermal zone, which is a rougher estimate.</summary>
-        private static void BackupCpuTemp(Computer computer, SensorData d)
+        private static void BackupCpuTemp(Computer computer, SensorData d, UpdateVisitor visitor)
         {
             try
             {
+                foreach (var h in computer.Hardware)
+                    if (h.HardwareType == HardwareType.Motherboard) h.Accept(visitor);
                 var board = computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard)
                     .SelectMany(AllSensors).Where(Real).ToList();
                 var cpuSensor = board.FirstOrDefault(s => s.Name.Equals("CPU", StringComparison.OrdinalIgnoreCase))

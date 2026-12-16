@@ -121,9 +121,9 @@ namespace NexusDock.Services
             }
         }
 
-        public Color[] Snapshot()
+        public void CopyFrameTo(Color[] destination)
         {
-            lock (_gate) return (Color[])_frame.Clone();
+            lock (_gate) Array.Copy(_frame, destination, MaxLeds);
         }
 
         // ---------- plugin install ----------

@@ -57,6 +57,7 @@ namespace NexusDock.Views
         private readonly System.Diagnostics.Stopwatch _neonClock = System.Diagnostics.Stopwatch.StartNew();
         private long _lastLightFrame;
         private int _runningTick;
+        private bool _scanPending;
         private bool _runningAppsBusy;
         private List<RunningApp> _runningAll = new List<RunningApp>();
         private const int RunningShown = 8;
@@ -98,9 +99,15 @@ namespace NexusDock.Views
                 EnsureRenderLoop();
                 CheckAddonVersion();
                 if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return; // nothing on screen: skip the process scans
-                await RefreshRunningAsync();
-                UpdateSeparators();
-                if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
+                if (_scanPending) return;
+                _scanPending = true;
+                try
+                {
+                    await RefreshRunningAsync();
+                    UpdateSeparators();
+                    if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
+                }
+                finally { _scanPending = false; }
             };
             _profileTimer.Tick += (s, e) => CheckProfiles();
             // Lighting runs on the display's own frame clock (capped near 60 fps) so motion is smooth, but only while
@@ -131,7 +138,10 @@ namespace NexusDock.Views
             _ = _media.StartAsync();
             _runningTimer.Start();
             _profileTimer.Start();
-            _netTimer.Tick += async (s, e) => await RefreshConnectionsAsync();
+            _netTimer.Tick += async (s, e) =>
+            {
+                if (IsVisible || FloatingPanels.Any(f => f.IsVisible)) await RefreshConnectionsAsync();
+            };
             _netTimer.Start();
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, e) =>
                 Dispatcher.BeginInvoke(new Action(async () => await RefreshConnectionsAsync()));
@@ -2008,7 +2018,8 @@ namespace NexusDock.Views
         private void RenderLights()
         {
             bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
-            Color[] frame = streaming ? _srgb.Snapshot() : null;
+            if (streaming) _srgb.CopyFrameTo(_rgbFrame);
+            Color[] frame = streaming ? _rgbFrame : null;
             RenderNeon(streaming, frame);
             RenderFrost(streaming, frame);
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults
@@ -2026,18 +2037,20 @@ namespace NexusDock.Views
 
             if (streaming && S.ZoneRings)
             {
-                var gauges = new[] { VM.Cpu, VM.Gpu, VM.Ram };
+
                 for (int i = 0; i < 3; i++)
                 {
-                    if (gauges[i].IsAlert) continue; // alerts always stay red
+                    var gauge = i == 0 ? VM.Cpu : i == 1 ? VM.Gpu : VM.Ram;
+                    if (gauge.IsAlert) continue; // alerts always stay red
                     Color c = frame[_srgb.EdgeLeds + SignalRgbService.UnderglowLeds + i];
-                    if (!(gauges[i].Brush is SolidColorBrush sb) || sb.Color != c) gauges[i].Brush = Frozen(c);
+                    if (!(gauge.Brush is SolidColorBrush sb) || sb.Color != c) gauge.Brush = Frozen(c);
                 }
             }
         }
 
         private bool _neonStaticPainted;
         private Color[] _edgeBuffer;
+        private readonly Color[] _rgbFrame = new Color[SignalRgbService.MaxLeds];
 
         /// <summary>Paints the neon tube: SignalRGB colors when streaming, otherwise the chosen mode.</summary>
         private void RenderNeon(bool streaming, Color[] frame)
@@ -2231,6 +2244,15 @@ namespace NexusDock.Views
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add("Show / hide dock (Ctrl+Alt+D)", null, (s, e) => Dispatcher.Invoke(ToggleDock));
             menu.Items.Add("Settings", null, (s, e) => Dispatcher.Invoke(() => OpenSettings()));
+            menu.Items.Add("Performance snapshot", null, (s, e) => Dispatcher.Invoke(() =>
+            {
+                using var self = System.Diagnostics.Process.GetCurrentProcess();
+                string report = $"Dock process (PID {self.Id}) · excludes sensor helper\n" +
+                    $"Working set   {self.WorkingSet64 / 1048576.0:F1} MiB\nPrivate bytes   {self.PrivateMemorySize64 / 1048576.0:F1} MiB\n" +
+                    $"Managed memory   {GC.GetTotalMemory(false) / 1048576.0:F1} MiB\nCached icons   {AppCatalog.CachedIcons}\n" +
+                    $"Lighting loop   {(_renderLoopOn ? "running" : "paused")}\nSensor helper   {SensorStatus}";
+                MessageBox.Show(report, "SpectraDock performance", MessageBoxButton.OK, MessageBoxImage.Information);
+            }));
             menu.Items.Add("Edit layout (move, detach, combine modules)", null, (s, e) => Dispatcher.Invoke(() => SetEditMode(true)));
             _updateMenuItem = (WinForms.ToolStripMenuItem)menu.Items.Add("Check for updates", null, (s, e) => Dispatcher.Invoke(() => _ = CheckForUpdatesAsync(true)));
             menu.Items.Add("\u2615  Buy me a coffee", null, (s, e) => UpdateService.OpenCoffee());

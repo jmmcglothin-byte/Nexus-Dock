@@ -17,7 +17,24 @@ namespace NexusDock.Services
     /// <summary>Icons, shortcuts, launching, focusing, running detection, usage seeding and recent files.</summary>
     public static class AppCatalog
     {
-        private static readonly ConcurrentDictionary<string, ImageSource> IconCache = new(StringComparer.OrdinalIgnoreCase);
+        // Keep hot icons resident. Eviction only drops the cache reference, never a displayed icon.
+        private const int IconLimit = 256;
+        private static readonly object IconGate = new();
+        private static readonly LinkedList<string> Recency = new();
+        private static readonly Dictionary<string, (ImageSource Image, LinkedListNode<string> Node)> IconCache = new(StringComparer.OrdinalIgnoreCase);
+        public static int CachedIcons { get { lock (IconGate) return IconCache.Count; } }
+
+        private static void Remember(string path, ImageSource image)
+        {
+            lock (IconGate)
+            {
+                if (IconCache.Remove(path, out var previous)) Recency.Remove(previous.Node);
+                IconCache[path] = (image, Recency.AddFirst(path));
+                if (IconCache.Count <= IconLimit) return;
+                IconCache.Remove(Recency.Last.Value);
+                Recency.RemoveLast();
+            }
+        }
         private static readonly ConcurrentDictionary<string, string> LinkCache = new(StringComparer.OrdinalIgnoreCase);
 
         // ---------- names & shortcuts ----------
@@ -86,17 +103,25 @@ namespace NexusDock.Services
         public static ImageSource GetIcon(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
-            if (IconCache.TryGetValue(path, out var cached)) return cached;
+            lock (IconGate)
+            {
+                if (IconCache.TryGetValue(path, out var cached))
+                {
+                    Recency.Remove(cached.Node);
+                    Recency.AddFirst(cached.Node);
+                    return cached.Image;
+                }
+            }
             if (Targets.IsSpecial(path))
             {
                 // Store apps: the app's own logo. Websites: the site's icon, or your browser's icon until that loads.
                 var special = Targets.IsStore(path) ? Targets.StoreIcon(path) : Targets.WebIcon(path);
-                if (special != null) { IconCache[path] = special; return special; }
+                if (special != null) { Remember(path, special); return special; }
                 return Targets.IsWeb(path) ? GetIcon(BrowserIconPath()) : null;
             }
             var tcs = new System.Threading.Tasks.TaskCompletionSource<ImageSource>();
             // Cache the icon whenever it arrives, even if this caller stopped waiting (the shell is slow right after boot).
-            tcs.Task.ContinueWith(t => { if (t.Result != null) IconCache[path] = t.Result; });
+            tcs.Task.ContinueWith(t => { if (t.Result != null) Remember(path, t.Result); });
             IconQueue.Add((path, tcs));
             return tcs.Task.Wait(8000) ? tcs.Task.Result : null; // failures aren't cached, so they get retried
         }
@@ -114,7 +139,7 @@ namespace NexusDock.Services
             Targets.IsSpecial(path) || (!string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path)));
 
         /// <summary>Forgets cached icons (used when Explorer restarts and its icon cache is rebuilt).</summary>
-        public static void ClearIconCache() { IconCache.Clear(); LinkCache.Clear(); _genericIndex = -2; }
+        public static void ClearIconCache() { lock (IconGate) { IconCache.Clear(); Recency.Clear(); } LinkCache.Clear(); _genericIndex = -2; }
 
         /// <summary>Windows hands out 256-pixel icons (256 KB each in memory). The dock never draws them bigger than
         /// about 128 pixels, so keep a 128-pixel copy (64 KB) and let the big one go.</summary>
