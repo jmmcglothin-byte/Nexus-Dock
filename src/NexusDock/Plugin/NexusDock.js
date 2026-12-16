@@ -12,9 +12,11 @@
 // %USERPROFILE%\Documents\WhirlwindFX\Plugins and restart SignalRGB.
 
 export function Name() { return "SpectraDock"; }
-export function Version() { return "1.3.0"; }
+export function Version() { return "1.3.1"; }
 export function Type() { return "network"; }
 export function Publisher() { return "SpectraDock"; }
+// The picture SignalRGB shows for the dock on its device page and in the device list (1024x1024, transparent).
+export function ImageUrl() { return "https://raw.githubusercontent.com/jmmcglothin-byte/SpectraDock-Lights/main/SpectraDock.png"; }
 export function Size() { return [48, 8]; }
 export function DefaultPosition() { return [40, 120]; }
 export function DefaultScale() { return 6.0; }
@@ -150,7 +152,7 @@ function DockController() {
 }
 
 export function DiscoveryService() {
-	this.IconUrl = "";
+	this.IconUrl = "https://raw.githubusercontent.com/jmmcglothin-byte/SpectraDock-Lights/main/SpectraDock.png";
 	this.announced = false;
 
 	this.Initialize = function () {
