@@ -87,9 +87,16 @@ namespace NexusDock
             // If the dock crashed last time, put the taskbar back before applying settings again.
             TaskbarService.RestoreFromLockFile();
 
+            bool firstUse = !System.IO.File.Exists(SettingsStore.FilePath);
             var settings = SettingsStore.Load();
             _dock = new DockWindow(settings);
             _dock.Show();
+            if (firstUse)
+            {
+                _dock.SaveSettings();
+                Dispatcher.BeginInvoke(new Action(() => _dock.OpenSettings("Welcome")),
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
             // The installer / uninstaller asks the dock to close properly (taskbar back, helper stopped).
             _quit = QuitSignal.Listen(() => Dispatcher.BeginInvoke(new Action(() => { Log.Info("Closing: asked by the installer"); _dock?.Quit(); })), reset: true);
         }

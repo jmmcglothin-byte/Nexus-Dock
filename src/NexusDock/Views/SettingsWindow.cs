@@ -17,7 +17,7 @@ using WinForms = System.Windows.Forms;
 namespace NexusDock.Views
 {
     /// <summary>Dock settings. Every change applies immediately and is saved.</summary>
-    public class SettingsWindow : Window
+    public partial class SettingsWindow : Window
     {
         private readonly DockWindow _dock;
         private Settings S => _dock.S;
@@ -32,9 +32,9 @@ namespace NexusDock.Views
         {
             _dock = dock;
             Title = "SpectraDock settings · " + Log.BuildLabel;
-            Width = 780;
-            Height = 760;
-            MinWidth = 660;
+            Width = Math.Min(940, SystemParameters.WorkArea.Width);
+            Height = Math.Min(820, SystemParameters.WorkArea.Height);
+            MinWidth = Math.Min(740, SystemParameters.WorkArea.Width);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Foreground = Ui.Text;
             FontFamily = Ui.Font;
@@ -52,11 +52,17 @@ namespace NexusDock.Views
                 Background = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)) };
             var pageScroll = new ScrollViewer { Content = _root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Grid.SetColumn(pageScroll, 1);
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition());
+            Grid.SetRowSpan(navScroll, 2);
+            Grid.SetRow(pageScroll, 1);
+            Grid.SetColumn(_preview, 1);
+            grid.Children.Add(_preview);
             grid.Children.Add(navScroll);
             grid.Children.Add(pageScroll);
             Content = grid;
             SourceInitialized += OnSourceInitialized;
-            Closed += (s, e) => _statusTimer.Stop();
+            Closed += (s, e) => { _statusTimer.Stop(); _preview.Child = null; };
             _statusTimer.Tick += (s, e) => RefreshStatus();
             Build();
             _statusTimer.Start();
@@ -100,6 +106,8 @@ namespace NexusDock.Views
         // Sidebar: "#" entries are headings.
         private static readonly (string key, string title, string glyph)[] PageList =
         {
+            ("#", "SpectraDock", ""),
+            ("Welcome", "Quick setup", "\uE768"), ("Studio", "Themes and layouts", "\uE771"),
             ("#", "Dock", ""),
             ("Layout", "Layout and position", "\uF0E2"), ("Appearance", "Look, lights and SignalRGB", "\uE790"),
             ("#", "Modules", ""),
@@ -112,13 +120,14 @@ namespace NexusDock.Views
             ("#", "General", ""),
             ("General", "General", "\uE713")
         };
-        private string _page = "Layout";
+        private string _page = "Studio";
 
         /// <summary>Jumps to a page (by its key in the sidebar list).</summary>
         public void ShowPage(string key)
         {
             if (!PageList.Any(p => p.key == key)) return;
             _page = key;
+            (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop();
             if (_nav == null) return;
             _root.Children.Clear();
             Build();
@@ -128,8 +137,13 @@ namespace NexusDock.Views
         private void Build()
         {
             BuildNav();
+            Preview();
+            if (_page != "Welcome") { _step = 0; _draft = null; }
+            if (_page != "Studio") _pending = null;
             switch (_page)
             {
+                case "Studio": Studio(); break;
+                case "Welcome": Welcome(); break;
                 case "Layout": PageLayout(); break;
                 case "Appearance": PageAppearance(); break;
                 case "Gauges": PageGauges(); break;
@@ -670,7 +684,16 @@ namespace NexusDock.Views
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "SpectraDock backup|*.json" };
                 if (dlg.ShowDialog(this) != true) return;
-                try { _dock.ReplaceSettings(SettingsStore.Import(dlg.FileName)); Rebuild(); }
+                try
+                {
+                    string json = System.IO.File.ReadAllText(dlg.FileName);
+                    using var backup = System.Text.Json.JsonDocument.Parse(json);
+                    if (backup.RootElement.TryGetProperty("Format", out _))
+                        throw new System.IO.InvalidDataException("Open shared presets in Themes and layouts.");
+                    _dock.ReplaceSettings(SettingsStore.Import(dlg.FileName));
+                    _undo = null;
+                    Rebuild();
+                }
                 catch (Exception ex) { MessageBox.Show(this, "That backup couldn't be loaded: " + ex.Message, "SpectraDock"); }
             };
             var logs = Ui.Button("Open log folder");
@@ -701,7 +724,7 @@ namespace NexusDock.Views
             _root.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 15,
+                FontSize = _root.Children.Count == 0 ? 22 : 16,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, _root.Children.Count == 0 ? 0 : 22, 0, 6)
             });
@@ -764,7 +787,7 @@ namespace NexusDock.Views
             var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 170, VerticalAlignment = VerticalAlignment.Center, IsSnapToTickEnabled = true, TickFrequency = 1 };
             var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             debounce.Tick += (s, e) => { debounce.Stop(); onChange(slider.Value); };
-            slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); debounce.Start(); };
+            slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); if (_page == "Welcome") onChange(slider.Value); else debounce.Start(); };
             panel.Children.Add(slider);
             panel.Children.Add(readout);
             return LabeledRow(label, panel);
@@ -795,7 +818,7 @@ namespace NexusDock.Views
 
         private static void Highlight(Button b, bool on)
         {
-            var yellow = new SolidColorBrush(Color.FromRgb(255, 214, 10));
+            var yellow = Mint;
             b.BorderBrush = on ? yellow : Ui.Line;
             b.Foreground = on ? yellow : Ui.Text;
         }

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 # A push and a manual run of the same commit used to publish two releases in the same second, and GitHub then
 # picked the older number as "latest". Runs for one commit now go one at a time, and the second one stops early.
@@ -52,7 +53,7 @@ jobs:
           }
           $lines = git log --no-merges --format="- %s" $range
           if (-not $lines) { $lines = git log -1 --format="- %s" }
-          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`n**New here?** Download **SpectraDockSetup.exe** below and run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. Prefer no installer? **SpectraDock.zip** is the portable version. Already using SpectraDock (or Nexus Dock, its old name)? It updates itself."
+          $notes = "## What's new`n" + ($lines -join "`n") + "`n`n<!-- commit ${{ github.sha }} -->`n`n**New here?** Download **SpectraDockSetup.exe** below and run it. Check the publisher before installing. Prefer no installer? **SpectraDock.zip** is the portable version. Already using SpectraDock (or Nexus Dock, its old name)? It updates itself."
           Set-Content -Path notes.md -Value $notes -Encoding utf8
           Get-Content notes.md
           exit 0
@@ -82,9 +83,41 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Check portable presets
+        if: steps.dupe.outputs.skip != 'true'
+        run: dotnet run --project tests/Presets -c Release
+
       - name: Publish single-file exe
         if: steps.dupe.outputs.skip != 'true'
         run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish -p:InformationalVersion=${{ steps.ver.outputs.version }}-build.${{ github.run_number }}
+
+      - name: Sign in to Azure with GitHub OIDC
+        if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign publish\SpectraDock.exe
+        if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\publish\SpectraDock.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify publish\SpectraDock.exe
+        if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature -LiteralPath 'publish\SpectraDock.exe'
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw 'A valid timestamped signature is required' }
+          Write-Host $sig.SignerCertificate.Subject
 
       - name: Collect files
         if: steps.dupe.outputs.skip != 'true'
@@ -110,6 +143,26 @@ jobs:
           & $iscc "/DAppVersion=$v" "/DSourceDir=..\dist" installer\SpectraDock.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Sign dist\SpectraDockSetup.exe
+        if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\SpectraDockSetup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify dist\SpectraDockSetup.exe
+        if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature -LiteralPath 'dist\SpectraDockSetup.exe'
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw 'A valid timestamped signature is required' }
+          Write-Host $sig.SignerCertificate.Subject
 
       - uses: actions/upload-artifact@v4
         if: steps.dupe.outputs.skip != 'true'
