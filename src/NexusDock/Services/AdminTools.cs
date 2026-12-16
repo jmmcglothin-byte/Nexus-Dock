@@ -63,7 +63,7 @@ namespace NexusDock.Services
                 }
                 catch { }
             }
-            return "powershell.exe";
+            return System.IO.Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         }
 
         public static bool OpenAdminTerminal()

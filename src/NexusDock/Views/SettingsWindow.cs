@@ -467,6 +467,8 @@ namespace NexusDock.Views
             Hint("The tabs switch between Top used and your own lists. Middle-click a tab to open every app in that list.");
             SubSection("Icons");
             SliderRow("App icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
+            Toggle("Animate icons on hover", S.AnimateIcons, v => { S.AnimateIcons = v; _dock.SaveSettings(); },
+                "Enlarge pinned and running app icons without shifting nearby items. Follows Windows animation preferences.");
             Toggle("Show app names under icons", S.ShowLabels, v => { S.ShowLabels = v; Changed(); });
 
             SubSection("Top used and context");
@@ -545,6 +547,7 @@ namespace NexusDock.Views
                 S.ShowPowerShell ? "Uses PowerShell 7 if it's installed, otherwise the Windows PowerShell built into Windows." : null);
             if (S.ShowPowerShell) OpenAsPills("PowerShell opens", S.PowerShellOpenAs, v => S.PowerShellOpenAs = v);
             Tool("Task Manager", S.ShowTaskManager, v => S.ShowTaskManager = v);
+            if (S.ShowTaskManager) OpenAsPills("Task Manager opens", S.TaskManagerOpenAs, v => S.TaskManagerOpenAs = v);
             Tool("PC care (clean junk, startup apps, repair Windows)", S.ShowPcCare, v => S.ShowPcCare = v);
             Tool("All apps", S.ShowAllApps, v => S.ShowAllApps = v);
             Tool("Audio output switcher", S.ShowAudio, v => S.ShowAudio = v);

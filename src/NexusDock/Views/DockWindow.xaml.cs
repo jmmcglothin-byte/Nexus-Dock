@@ -878,6 +878,7 @@ namespace NexusDock.Views
 
         private void App_MouseEnter(object sender, MouseEventArgs e)
         {
+            AnimateIcon(sender, true);
             WireHover();
             _recentTarget = (FrameworkElement)sender;
             _hoverTimer.Stop();
@@ -888,8 +889,36 @@ namespace NexusDock.Views
 
         private void App_MouseLeave(object sender, MouseEventArgs e)
         {
+            AnimateIcon(sender, false);
             _hoverTimer.Stop();
             _hoverCloseTimer.Start();
+        }
+
+        // Animate only the image. Slot hit testing, drag targets and the launch bounce stay independent.
+        private void AnimateIcon(object sender, bool entering)
+        {
+            var tile = sender as Border ?? (sender as Grid)?.Children.OfType<Border>().FirstOrDefault();
+            if (tile?.Child is not Image icon) return;
+            if (!S.AnimateIcons || !SystemParameters.ClientAreaAnimation || _editMode)
+            {
+                icon.RenderTransform = Transform.Identity;
+                return;
+            }
+            if (icon.RenderTransform is not ScaleTransform scale || scale.IsFrozen)
+            {
+                if (!entering) return;
+                icon.RenderTransformOrigin = new Point(.5, .5);
+                icon.RenderTransform = scale = new ScaleTransform();
+            }
+            double target = entering ? 1.20 : 1;
+            var motion = new DoubleAnimation(scale.ScaleX, target, TimeSpan.FromMilliseconds(entering ? 125 : 160))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            scale.ScaleX = scale.ScaleY = target;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, motion);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, motion);
         }
 
         private void WireHover()
@@ -1622,7 +1651,9 @@ namespace NexusDock.Views
             popup.IsOpen = true;
         }
 
-        private void TaskManager_Click(object sender, RoutedEventArgs e) => SystemActions.OpenTaskManager();
+        private void TaskManager_Click(object sender, RoutedEventArgs e) =>
+            OpenConsoleTool(TaskManagerButton, "\uE9D9", "Task Manager", S.TaskManagerOpenAs,
+                admin => AdminTools.OpenConsole(System.IO.Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"), admin));
 
         private void Start_Click(object sender, RoutedEventArgs e)
         {
@@ -1690,7 +1721,7 @@ namespace NexusDock.Views
         // ---------- Command Prompt, PowerShell, PC care ----------
 
         private void Cmd_Click(object sender, RoutedEventArgs e) =>
-            OpenConsoleTool(CmdButton, "\uE756", "Command Prompt", S.CmdOpenAs, admin => AdminTools.OpenConsole("cmd.exe", admin));
+            OpenConsoleTool(CmdButton, "\uE756", "Command Prompt", S.CmdOpenAs, admin => AdminTools.OpenConsole(System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"), admin));
 
         private void PowerShell_Click(object sender, RoutedEventArgs e) =>
             OpenConsoleTool(PowerShellButton, "\uE756", "PowerShell", S.PowerShellOpenAs, admin => AdminTools.OpenConsole(AdminTools.PowerShellExe(), admin));
@@ -1701,7 +1732,7 @@ namespace NexusDock.Views
         {
             void Go(bool admin)
             {
-                if (!open(admin) && admin) Notify($"Admin approval was declined, so {name} didn't open.");
+                if (!open(admin)) Notify($"Could not open {name}. Check Windows permissions and try again.");
             }
             if (openAs == "Normal") { Go(false); return; }
             if (openAs == "Admin") { Go(true); return; }

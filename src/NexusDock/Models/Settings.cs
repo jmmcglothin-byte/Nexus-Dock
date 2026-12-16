@@ -85,6 +85,8 @@ namespace NexusDock.Models
         public bool ShowMedia { get; set; } = true;
         public bool ShowAudio { get; set; } = true;
         public bool ShowConnections { get; set; } = true;
+        public bool AnimateIcons { get; set; } = true;
+        public string TaskManagerOpenAs { get; set; } = "Normal";
         public bool ShowLabels { get; set; } = false;
         public double DockScale { get; set; } = 1.0;      // whole dock, 0.7 .. 1.5
         public bool ShowRunningApps { get; set; } = true;
