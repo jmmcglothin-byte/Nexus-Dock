@@ -201,6 +201,7 @@ namespace NexusDock.Views
                 if (visible && !p.IsVisible) { p.Show(); p.PlaceOnScreen(); }
                 else if (!visible && p.IsVisible) p.Hide();
             }
+            EnsureRenderLoop();
         }
 
         // =====================================================================

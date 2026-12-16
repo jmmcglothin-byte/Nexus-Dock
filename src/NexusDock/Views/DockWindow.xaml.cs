@@ -1934,7 +1934,7 @@ namespace NexusDock.Views
         private void OnGameEntered()
         {
             // Behind-windows mode: the full-screen app already covers the dock, so don't hide it (no pop-back-in later).
-            if (S.DockOnTop)
+            if (S.DockOnTop && !_altTabOn)
             {
                 Hide();
                 SetFloatsVisible(false);
@@ -2037,6 +2037,7 @@ namespace NexusDock.Views
         }
 
         private bool _neonStaticPainted;
+        private Color[] _edgeBuffer;
 
         /// <summary>Paints the neon tube: SignalRGB colors when streaming, otherwise the chosen mode.</summary>
         private void RenderNeon(bool streaming, Color[] frame)
@@ -2057,7 +2058,8 @@ namespace NexusDock.Views
                     _smooth = new double[n * 3];
                     follow = 1;
                 }
-                stops = new Color[n];
+                if (_edgeBuffer?.Length != n) _edgeBuffer = new Color[n];
+                stops = _edgeBuffer;
                 for (int i = 0; i < n; i++)
                 {
                     Color target = frame[i];
@@ -2081,7 +2083,8 @@ namespace NexusDock.Views
                 double speed = Math.Clamp(S.NeonSpeed, 0.3, 3);
                 _neonPhase = (_neonClock.Elapsed.TotalSeconds * 0.125 * speed) % 1.0;
                 const int n = 72;
-                stops = new Color[n];
+                if (_edgeBuffer?.Length != n) _edgeBuffer = new Color[n];
+                stops = _edgeBuffer;
                 for (int i = 0; i < n; i++)
                 {
                     double pos = (i + 0.5) / n; // where this stop sits around the loop
@@ -2247,6 +2250,7 @@ namespace NexusDock.Views
 
         public void Cleanup()
         {
+            _game?.Stop();
             RemoveAltTabHook();
             try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; } catch { }
             try { _taskbar.Restore(); } catch { }

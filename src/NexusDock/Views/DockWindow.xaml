@@ -4,7 +4,7 @@
         xmlns:c="clr-namespace:NexusDock.Controls"
         Title="SpectraDock"
         WindowStyle="None" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
-        Topmost="True" ShowInTaskbar="False" Background="Transparent" AllowDrop="True"
+        ShowActivated="False" Topmost="True" ShowInTaskbar="False" Background="Transparent" AllowDrop="True"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         FontFamily="Segoe UI Variable Display, Segoe UI" Foreground="#EAFFFB">
 
@@ -55,6 +55,7 @@
 
     <Grid x:Name="Root">
         <Border x:Name="TintLayer" Background="{Binding TintBrush}" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="8" />
+        <Border x:Name="GlassFinish" IsHitTestVisible="False" CornerRadius="8" />
         <c:NeonBorder x:Name="NeonGlow" IsHitTestVisible="False" Thickness="3" Inset="1.5" Radius="8" Opacity="0.5">
             <c:NeonBorder.Effect>
                 <BlurEffect x:Name="NeonBlur" Radius="4" KernelType="Gaussian" RenderingBias="Performance" />
@@ -145,7 +146,7 @@
                                 </Border>
                                 <Rectangle Height="3" RadiusX="1.5" RadiusY="1.5" VerticalAlignment="Bottom" Margin="14,0,14,2"
                                            Fill="{Binding Underglow}" />
-                                <Ellipse x:Name="RunDot" Width="5" Height="5" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                <Rectangle x:Name="RunDot" RadiusX="1.5" RadiusY="1.5" Width="14" Height="3" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                                          Margin="0,0,0,0" Visibility="Collapsed"
                                          Fill="{Binding DataContext.PrimaryBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
                             </Grid>

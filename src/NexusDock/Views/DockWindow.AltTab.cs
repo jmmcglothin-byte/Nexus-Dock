@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
+
 using System.Windows;
 using NexusDock.Services;
 
@@ -66,7 +66,7 @@ namespace NexusDock.Views
                 else if (_altTabOn && (k.vkCode == VK_MENU || k.vkCode == VK_LMENU || k.vkCode == VK_RMENU) && (msg == WM_KEYUP || msg == WM_SYSKEYUP))
                 {
                     _altTabOn = false;
-                    Dispatcher.BeginInvoke(new Action(() => _ = EndAltTabAsync()));
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(EndAltTab));
                 }
             }
             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
@@ -84,12 +84,12 @@ namespace NexusDock.Views
             foreach (var f in FloatingPanels) f.Topmost = true;
         }
 
-        private async Task EndAltTabAsync()
+        private void EndAltTab()
         {
-            if (!_altTabShowedDock) return;
+            if (_altTabOn) return;
+            _game.Refresh();
+            if (!_altTabShowedDock && !(S.DockOnTop && _game.Active && !_editMode)) return;
             _altTabShowedDock = false;
-            await Task.Delay(250); // let Windows bring the chosen app forward first
-            if (_altTabOn) return;  // Alt+Tab started again meanwhile
 
             if (S.DockOnTop)
             {

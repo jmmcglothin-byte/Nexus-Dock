@@ -12,7 +12,39 @@ namespace NexusDock.Services
     {
         private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly Func<IntPtr[]> _ownWindows;
-        private int _fullscreenStreak, _normalStreak;
+        private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+        private delegate void WinEventProc(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time);
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEventProc callback, uint pid, uint thread, uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
+        private readonly WinEventProc _callback;
+        private IntPtr _hook;
+        private bool _queued;
+
+        // Out-of-context foreground notifications arrive on the installing UI thread.
+        // Re-read the actual foreground after Windows has finished dispatching the event.
+        private void ForegroundChanged(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time)
+        {
+            if (_queued || !_timer.IsEnabled || _dispatcher.HasShutdownStarted) return;
+            _queued = true;
+            _dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                _queued = false;
+                Refresh();
+            }));
+        }
+
+        public void Refresh()
+        {
+            if (_timer.IsEnabled) Check();
+        }
+
+        public void Stop()
+        {
+            _timer.Stop();
+            if (_hook != IntPtr.Zero && UnhookWinEvent(_hook)) _hook = IntPtr.Zero;
+        }
 
         public event Action Entered;
         public event Action Exited;
@@ -25,15 +57,23 @@ namespace NexusDock.Services
         public GameModeService(Func<IntPtr[]> ownWindows)
         {
             _ownWindows = ownWindows;
+            _callback = ForegroundChanged;
             _timer.Tick += (s, e) => Check();
         }
 
         public void SetEnabled(bool on)
         {
-            if (on) _timer.Start();
+            if (on)
+            {
+                if (_hook == IntPtr.Zero)
+                    _hook = SetWinEventHook(3, 3, IntPtr.Zero, _callback, 0, 0, 2); // FOREGROUND, SKIPOWNPROCESS
+                _timer.Interval = TimeSpan.FromMilliseconds(_hook == IntPtr.Zero ? 200 : 1000);
+                _timer.Start();
+                Refresh();
+            }
             else
             {
-                _timer.Stop();
+                Stop();
                 if (Active) Leave("game mode was switched off");
             }
         }
@@ -53,38 +93,33 @@ namespace NexusDock.Services
 
         private void Check()
         {
-            if (Active && !ProcessAlive(_activePid)) { Leave("the game closed"); return; }
             var front = Classify(out string proc, out int pid, out string why);
-
-            if (Active)
+            if (front == Front.Neutral)
             {
-                // Any window of the game itself, or a passing system pop-up, keeps game mode on.
-                if (pid == _activePid || front == Front.Neutral) { _normalStreak = 0; Tick?.Invoke(); return; }
-                if (front == Front.Fullscreen) { _normalStreak = 0; ActiveProcess = proc; _activePid = pid; Tick?.Invoke(); return; }
-                if (++_normalStreak >= 2) Leave(why);
-                else Tick?.Invoke();
+                if (Active && !ProcessAlive(_activePid)) Leave("the game closed");
+                else if (Active) Tick?.Invoke();
                 return;
             }
-
-            if (front == Front.Fullscreen) _fullscreenStreak++;
-            else if (front == Front.Normal) _fullscreenStreak = 0;
-            if (_fullscreenStreak >= 2)
+            if (front == Front.Normal)
             {
-                Active = true;
-                ActiveProcess = proc;
-                _activePid = pid;
-                _normalStreak = 0;
-                Log.Info("Game mode on: " + proc);
-                Entered?.Invoke();
+                if (Active) Leave(why);
+                return;
             }
+            ActiveProcess = proc;
+            _activePid = pid;
+            if (Active) { Tick?.Invoke(); return; }
+            Active = true;
+            Entered?.Invoke();
+            Log.Info("Game mode on: " + proc);
         }
 
         private void Leave(string why)
         {
             Active = false;
-            _fullscreenStreak = _normalStreak = 0;
-            Log.Info("Game mode off: " + why);
+            ActiveProcess = null;
+            _activePid = 0;
             Exited?.Invoke();
+            Log.Info("Game mode off: " + why);
         }
 
         private static bool ProcessAlive(int pid)
@@ -103,20 +138,26 @@ namespace NexusDock.Services
             if (NeutralClasses.Contains(cls)) return Front.Neutral;
             Native.GetWindowThreadProcessId(fg, out uint upid);
             pid = (int)upid;
-            try { using var p = Process.GetProcessById(pid); processName = p.ProcessName; } catch { }
+
 
             if (fg == Native.GetShellWindow() || fg == Native.GetDesktopWindow() || cls == "Progman" || cls == "WorkerW")
             { why = "the desktop is in front"; return Front.Normal; }
             if (!Native.GetWindowRect(fg, out var r)) return Front.Neutral;
             var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
             if (!Native.GetMonitorInfo(Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST), ref mi)) return Front.Neutral;
+            // A captioned maximized window can extend past all four monitor edges with auto-hide on.
+            const int WS_CAPTION = 0x00C00000, WS_MAXIMIZE = 0x01000000;
+            int style = Native.GetWindowLong(fg, -16);
+            if ((style & (WS_CAPTION | WS_MAXIMIZE)) == (WS_CAPTION | WS_MAXIMIZE))
+            { why = "maximized desktop window"; return Front.Normal; }
             var m = mi.rcMonitor;
             if (r.Left > m.Left || r.Top > m.Top || r.Right < m.Right || r.Bottom < m.Bottom)
             {
-                why = $"{processName ?? "?"} ({cls}) in front, not full screen ({r.Right - r.Left}x{r.Bottom - r.Top} on a {m.Right - m.Left}x{m.Bottom - m.Top} screen)";
+                why = $"{cls} in front, not full screen ({r.Right - r.Left}x{r.Bottom - r.Top} on a {m.Right - m.Left}x{m.Bottom - m.Top} screen)";
                 return Front.Normal;
             }
-            if (processName == null || Ignore.Contains(processName)) { why = $"{processName ?? "?"} in front"; return processName == "explorer" ? Front.Neutral : Front.Normal; }
+            try { using var p = Process.GetProcessById(pid); processName = p.ProcessName; } catch { }
+            if (processName == null || Ignore.Contains(processName)) { why = $"{processName ?? "?"} in front"; return Front.Normal; }
             return Front.Fullscreen;
         }
     }

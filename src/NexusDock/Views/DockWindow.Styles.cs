@@ -34,10 +34,25 @@ namespace NexusDock.Views
         private static Brush MakeFrozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
         /// <summary>Applies the chosen style to the dock and every floating panel.</summary>
+        internal static readonly Brush FinishBrush = CreateFinish();
+        private static Brush CreateFinish()
+        {
+            var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(46, 255, 255, 255), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(9, 255, 255, 255), 0.12));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(26, 0, 6, 16), 0.82));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(6, 0, 6, 16), 1));
+            brush.Freeze();
+            return brush;
+        }
+
+        private double[] _targetBuffer, _fieldBuffer;
+
         private void ApplyStyle()
         {
             int backdrop = IsFlat ? BackdropNone : Native.DWMSBT_TRANSIENTWINDOW;
             if (_hwnd != IntPtr.Zero && !_noBackdrop) Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            GlassFinish.Background = IsFlat ? null : FinishBrush;
             TintLayer.BorderBrush = IsFlat ? Brushes.Transparent : EdgeLine;
             foreach (var f in FloatingPanels) f.ApplyStyle(IsFlat, _noBackdrop);
 
@@ -117,7 +132,12 @@ namespace NexusDock.Views
             int n = cols * rows;
 
             // Target colors, column by column.
-            var target = new double[n * 3];
+            if (_targetBuffer == null || _targetBuffer.Length != n * 3)
+            {
+                _targetBuffer = new double[n * 3];
+                _fieldBuffer = new double[n * 3];
+            }
+            var target = _targetBuffer;
             double t = _neonClock.Elapsed.TotalSeconds * 0.125 * Math.Clamp(S.NeonSpeed, 0.3, 3);
             for (int c = 0; c < cols; c++)
                 for (int r = 0; r < rows; r++)
@@ -154,7 +174,7 @@ namespace NexusDock.Views
 
             // Frost: melt neighbouring columns together, and pull the rows toward each other.
             int soft = Math.Clamp(S.FrostSoftness, 0, 8);
-            var field = new double[target.Length];
+            var field = _fieldBuffer;
             for (int c = 0; c < cols; c++)
                 for (int r = 0; r < rows; r++)
                     for (int ch = 0; ch < 3; ch++)

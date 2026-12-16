@@ -39,7 +39,9 @@ namespace NexusDock.Views
             Foreground = Ui.Text;
             FontFamily = Ui.Font;
             FontSize = 13;
-            Background = new SolidColorBrush(Color.FromArgb(215, 10, 24, 28));
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            Background = new SolidColorBrush(Color.FromArgb(226, 12, 21, 30));
             Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/NexusDock.ico"));
             // Sidebar of pages (one per module and topic) + the selected page.
             var grid = new Grid();
@@ -166,8 +168,13 @@ namespace NexusDock.Views
                 b.HorizontalContentAlignment = HorizontalAlignment.Left;
                 b.Margin = new Thickness(0, 1, 0, 1);
                 b.Padding = new Thickness(10, 6, 10, 6);
-                b.BorderBrush = k == _page ? new SolidColorBrush(Color.FromRgb(255, 214, 10)) : Brushes.Transparent;
-                b.Foreground = k == _page ? new SolidColorBrush(Color.FromRgb(255, 214, 10)) : Ui.Text;
+                if (k == _page)
+                {
+                    b.FontWeight = FontWeights.SemiBold;
+                    b.Background = new SolidColorBrush(Color.FromArgb(25, 46, 230, 201));
+                }
+                b.BorderBrush = k == _page ? new SolidColorBrush(Color.FromArgb(110, 46, 230, 201)) : Brushes.Transparent;
+                b.Foreground = k == _page ? new SolidColorBrush(Color.FromRgb(124, 250, 226)) : Ui.Text;
                 b.Click += (s, e) => { _page = k; _root.Children.Clear(); Build(); (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop(); };
                 _nav.Children.Add(b);
             }

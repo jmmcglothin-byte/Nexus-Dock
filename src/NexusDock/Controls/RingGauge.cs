@@ -52,7 +52,7 @@ namespace NexusDock.Controls
         {
             double size = Math.Min(ActualWidth, ActualHeight);
             if (size <= 0) return;
-            double thick = Math.Max(3, size * 0.11);
+            double thick = Math.Max(2, size * 0.068);
             var center = new Point(ActualWidth / 2, ActualHeight / 2);
             double radius = size / 2 - thick / 2;
 

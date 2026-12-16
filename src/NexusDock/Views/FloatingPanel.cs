@@ -23,6 +23,7 @@ namespace NexusDock.Views
         public BlurEffect NeonBlur { get; }
         public IntPtr Handle { get; private set; }
         private readonly Border _tint;
+        private readonly Border _finish = new Border { CornerRadius = new CornerRadius(8), IsHitTestVisible = false };
         private readonly StackPanel _grip;
         private readonly StackPanel _outer;
         private readonly DockWindow _dock;
@@ -54,6 +55,7 @@ namespace NexusDock.Views
             _tint = new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8) };
             _tint.SetBinding(Border.BackgroundProperty, new Binding("TintBrush"));
             root.Children.Add(_tint);
+            root.Children.Add(_finish);
             NeonBlur = new BlurEffect { Radius = 4, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
             NeonGlow = new NeonBorder { IsHitTestVisible = false, Thickness = 3, Inset = 1.5, Radius = 8, Opacity = 0.5, Effect = NeonBlur };
             NeonCore = new NeonBorder { IsHitTestVisible = false, Thickness = 1.6, Inset = 1, Radius = 8 };
@@ -93,6 +95,7 @@ namespace NexusDock.Views
         public void ApplyStyle(bool flat, bool noBackdrop)
         {
             _flat = flat; _noBackdrop = noBackdrop;
+            _finish.Background = flat ? null : DockWindow.FinishBrush;
             _tint.BorderBrush = flat ? Brushes.Transparent : new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
             if (Handle == IntPtr.Zero || noBackdrop) return;
             int backdrop = flat ? 1 : Native.DWMSBT_TRANSIENTWINDOW;
