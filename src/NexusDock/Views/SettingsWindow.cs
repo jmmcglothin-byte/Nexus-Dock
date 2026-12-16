@@ -48,8 +48,12 @@ namespace NexusDock.Views
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 200, MaxWidth = 300 });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _nav = new StackPanel { Margin = new Thickness(10, 14, 6, 14) };
-            var navScroll = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Background = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)) };
+            var navScroll = new ScrollViewer
+            {
+                Content = _nav,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Background = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0))
+            };
             var pageScroll = new ScrollViewer { Content = _root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Grid.SetColumn(pageScroll, 1);
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -63,7 +67,11 @@ namespace NexusDock.Views
             Content = grid;
             SourceInitialized += OnSourceInitialized;
             Closed += (s, e) => { _statusTimer.Stop(); _preview.Child = null; };
-            _statusTimer.Tick += (s, e) => RefreshStatus();
+            _statusTimer.Tick += (s, e) =>
+            {
+                if (_rules != RuleState() && !IsKeyboardFocusWithinEditor() && Mouse.LeftButton == MouseButtonState.Released) Rebuild();
+                RefreshStatus();
+            };
             Build();
             _statusTimer.Start();
         }
@@ -106,26 +114,33 @@ namespace NexusDock.Views
         // Sidebar: "#" entries are headings.
         private static readonly (string key, string title, string glyph)[] PageList =
         {
-            ("#", "SpectraDock", ""),
-            ("Welcome", "Quick setup", "\uE768"), ("Studio", "Themes and layouts", "\uE771"),
             ("#", "Dock", ""),
-            ("Layout", "Layout and position", "\uF0E2"), ("Appearance", "Look, lights and SignalRGB", "\uE790"),
-            ("#", "Modules", ""),
-            ("Gauges", "Gauges and alerts", "\uE9D9"), ("Apps", "Apps and lists", "\uE71D"), ("Running", "Running apps", "\uE737"),
-            ("Media", "Media", "\uE8D6"), ("Connections", "Connections", "\uE701"), ("Downloads", "Downloads", "\uE896"),
-            ("Tools", "Tools and Start", "\uE90F"),
+            ("Layout", "Position & windows", "\uF0E2"),
+            ("Modules", "Modules", "\uECA5"),
+            ("Studio", "Themes & presets", "\uE771"),
+            ("Appearance", "Lighting & colors", "\uE790"),
+            ("#", "Behavior", ""),
+            ("Apps", "Apps & lists", "\uE71D"),
+            ("Tools", "Tools & launch", "\uE90F"),
+            ("Gauges", "Gauges & alerts", "\uE9D9"),
+            ("Game", "Game mode", "\uE7FC"),
             ("#", "System", ""),
-            ("Taskbar", "Windows taskbar", "\uE75B"), ("Game", "Game mode", "\uE7FC"),
             ("PcCare", "PC care", "\uE90F"),
-            ("#", "General", ""),
-            ("General", "General", "\uE713")
+            ("General", "General & backup", "\uE713")
         };
-        private string _page = "Studio";
+        private string _page = "Layout";
 
         /// <summary>Jumps to a page (by its key in the sidebar list).</summary>
         public void ShowPage(string key)
         {
-            if (!PageList.Any(p => p.key == key)) return;
+            key = key switch
+            {
+                "Taskbar" => "Layout",
+                "Running" => "Apps",
+                "Connections" or "Downloads" or "Media" => "Modules",
+                _ => key
+            };
+            if (key != "Welcome" && !PageList.Any(p => p.key == key)) return;
             _page = key;
             (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop();
             if (_nav == null) return;
@@ -134,8 +149,19 @@ namespace NexusDock.Views
         }
         private StackPanel _nav;
 
+        private string _rules;
+        private bool IsKeyboardFocusWithinEditor() => Keyboard.FocusedElement is TextBox;
+        private string RuleState() => _page switch
+        {
+            "Appearance" or "Gauges" => $"{S.SignalRgbEnabled && _dock.SignalRgbStreaming}/{S.HiddenModules.Count}/{string.Join(",", S.HiddenModules)}",
+            "Modules" or "Layout" or "Apps" or "Tools" => string.Join("|", S.Panels.Select(p => p.Id + string.Join(",", p.Modules))) + SystemParameters.ClientAreaAnimation,
+            _ => ""
+        };
+
         private void Build()
         {
+            _rules = RuleState();
+            _sensorStatus = _srgbStatus = null;
             BuildNav();
             Preview();
             if (_page != "Welcome") { _step = 0; _draft = null; }
@@ -148,12 +174,8 @@ namespace NexusDock.Views
                 case "Appearance": PageAppearance(); break;
                 case "Gauges": PageGauges(); break;
                 case "Apps": PageApps(); break;
-                case "Running": PageRunning(); break;
-                case "Media": PageMedia(); break;
-                case "Connections": PageConnections(); break;
-                case "Downloads": PageDownloads(); break;
+                case "Modules": PageModules(); break;
                 case "Tools": PageTools(); break;
-                case "Taskbar": PageTaskbar(); break;
                 case "Game": PageGame(); break;
                 case "PcCare": PagePcCare(); break;
                 default: PageGeneral(); break;
@@ -168,8 +190,14 @@ namespace NexusDock.Views
             {
                 if (key == "#")
                 {
-                    _nav.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), FontSize = 11, FontWeight = FontWeights.SemiBold,
-                        Foreground = Ui.Dim, Margin = new Thickness(10, _nav.Children.Count == 0 ? 2 : 14, 0, 4) });
+                    _nav.Children.Add(new TextBlock
+                    {
+                        Text = title.ToUpperInvariant(),
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Ui.Dim,
+                        Margin = new Thickness(10, _nav.Children.Count == 0 ? 2 : 14, 0, 4)
+                    });
                     continue;
                 }
                 var k = key;
@@ -192,6 +220,11 @@ namespace NexusDock.Views
                 b.Click += (s, e) => { _page = k; _root.Children.Clear(); Build(); (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop(); };
                 _nav.Children.Add(b);
             }
+            var setup = Ui.Button("Quick setup…");
+            setup.HorizontalAlignment = HorizontalAlignment.Stretch;
+            setup.Margin = new Thickness(0, 18, 0, 0);
+            setup.Click += (_, _) => ShowPage("Welcome");
+            _nav.Children.Add(setup);
             // Support the developer.
             var coffee = Ui.Button("");
             var cRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -200,7 +233,7 @@ namespace NexusDock.Views
             coffee.Content = cRow;
             coffee.HorizontalAlignment = HorizontalAlignment.Stretch;
             coffee.HorizontalContentAlignment = HorizontalAlignment.Left;
-            coffee.Margin = new Thickness(0, 18, 0, 1);
+            coffee.Margin = new Thickness(0, 4, 0, 1);
             coffee.Padding = new Thickness(10, 7, 10, 7);
             coffee.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10));
             coffee.Background = new SolidColorBrush(Color.FromArgb(0x1A, 255, 214, 10));
@@ -210,43 +243,92 @@ namespace NexusDock.Views
             _nav.Children.Add(coffee);
         }
 
-        /// <summary>Where this module lives (main dock, a floating panel, or hidden), with quick actions and the panel's own size.</summary>
-        /// <summary>One switch to show or hide the module, then where it lives (main dock or a floating panel) and,
-        /// for a floating panel, its size.</summary>
         private void ModulePlacement(string id, string label = null)
         {
             var panel = S.Panels.FirstOrDefault(p => p.Modules.Contains(id));
-            bool shown = panel != null;
-            Toggle(label ?? $"Show {ModuleIds.Title(id).ToLowerInvariant()}", shown, v =>
+            string location = panel == null ? "Hidden" : panel.IsMain ? "Main dock" : "Floating";
+            var controls = new StackPanel { Orientation = Orientation.Horizontal };
+            var move = Ui.Button(panel == null ? "Show" : panel.IsMain ? "Detach" : "Return");
+            move.Click += (_, _) =>
             {
-                if (v) _dock.ShowModule(id); else _dock.HideModule(id);
+                if (panel == null) _dock.ShowModule(id);
+                else if (panel.IsMain) _dock.DetachModule(id);
+                else _dock.ReturnModule(id);
                 Rebuild();
-            });
-            if (!shown) return;
-            string where = panel.IsMain ? "In the main dock" : "In a floating panel" + (panel.Modules.Count > 1 ? $" with {panel.Modules.Count - 1} other module(s)" : "");
-            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            row.Children.Add(new TextBlock { Text = where, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
-            var move = Ui.Button(panel.IsMain ? "Detach into its own panel" : "Move back to the main dock");
-            move.Click += (s, e) => { if (panel.IsMain) _dock.DetachModule(id); else _dock.ReturnModule(id); Rebuild(); };
-            row.Children.Add(move);
-            _root.Children.Add(row);
-            if (!panel.IsMain)
-                SliderRow("Size of its panel", 50, 200, Math.Round(panel.Scale * 100), v => $"{v:0}%", v => { panel.Scale = v / 100; _dock.LayoutChanged(); });
+            };
+            controls.Children.Add(move);
+            if (panel != null)
+            {
+                var hide = Ui.Button("Hide");
+                hide.Click += (_, _) => { _dock.HideModule(id); Rebuild(); };
+                controls.Children.Add(hide);
+            }
+            LabeledRow(label ?? ModuleIds.Title(id), controls, location);
+        }
+
+        private bool VisibleModule(string id) => !S.HiddenModules.Contains(id);
+        private bool MainEmpty => !S.Panels.Any(p => p.IsMain && p.Modules.Count > 0);
+        private bool BodySync => S.SignalRgbEnabled && S.ZoneGlass;
+        private bool Flat => !BodySync && S.DockStyle == "Flat";
+        private bool EdgeSync => S.SignalRgbEnabled && S.ZoneEdge && !Flat;
+        private bool BorderOn => !Flat && (EdgeSync || S.NeonMode != "Off");
+        private const string EmptyReason = "All modules are hidden or detached. Return a module to the main dock in Modules.";
+
+        private static void Dim(UIElement row, string reason)
+        {
+            row.IsEnabled = false;
+            row.Opacity = .51;
+            if (row is FrameworkElement fe)
+            {
+                fe.ToolTip = reason;
+                ToolTipService.SetShowOnDisabled(fe, true);
+                System.Windows.Automation.AutomationProperties.SetHelpText(fe, reason);
+            }
+        }
+
+        private static TextBlock Reason(string reason) => new TextBlock
+        {
+            Text = reason,
+            Foreground = new SolidColorBrush(Color.FromRgb(188, 206, 223)),
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 9)
+        };
+
+        private void Locked(UIElement row, bool locked, string reason)
+        {
+            if (!locked) return;
+            Dim(row, reason);
+            _root.Children.Insert(_root.Children.IndexOf(row) + 1, Reason(reason));
+        }
+
+        // One visible explanation for adjacent controls with the same dependency.
+        private void Group(bool locked, string reason, Action build)
+        {
+            int first = _root.Children.Count;
+            build();
+            if (!locked) return;
+            for (int n = first; n < _root.Children.Count; n++) Dim(_root.Children[n], reason);
+            _root.Children.Insert(first, Reason(reason));
         }
 
         /// <summary>A smaller heading inside a page.</summary>
         private void SubSection(string title)
         {
-            _root.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)), Margin = new Thickness(0, 16, 0, 2) });
+            _root.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)),
+                Margin = new Thickness(0, 16, 0, 2)
+            });
         }
 
-        private void PageLayout()
+        private void PageModules()
         {
-            Section("Layout and position");
-
-            SubSection("Modules");
-            Hint("Every area of the dock is a module. In edit mode, drag a module to reorder it, drop it on the desktop to give it its own floating panel, or drop it onto another panel to combine them. Each module's own page has a switch to show or hide it.");
+            Section("Modules");
+            Hint("Drag modules in Edit layout to reorder or group them. Return moves a floating module back to the main dock.");
             var layoutButtons = new WrapPanel();
             var edit = Ui.Button("Edit layout");
             edit.Click += (s, e) => { _dock.SetEditMode(true); };
@@ -259,149 +341,181 @@ namespace NexusDock.Views
             layoutButtons.Children.Add(edit);
             layoutButtons.Children.Add(resetLayout);
             _root.Children.Add(layoutButtons);
-            if (S.HiddenModules.Count > 0)
+            foreach (var id in ModuleIds.All) ModulePlacement(id);
+            foreach (var panel in S.Panels.Where(p => !p.IsMain))
             {
-                Hint("Hidden modules:");
-                var hidden = new WrapPanel();
-                foreach (var m in S.HiddenModules.ToList())
-                {
-                    var id = m;
-                    var b = Ui.Button("Show " + ModuleIds.Title(id));
-                    b.Click += (s, e) => { _dock.ShowModule(id); Rebuild(); };
-                    hidden.Children.Add(b);
-                }
-                _root.Children.Add(hidden);
+                string names = string.Join(" + ", panel.Modules.Select(ModuleIds.Title));
+                SliderRow(names + " size", 50, 200, Math.Round(panel.Scale * 100), v => $"{v:0}%",
+                    v => { panel.Scale = v / 100; _dock.LayoutChanged(); });
             }
-            int floating = S.Panels.Count(p => !p.IsMain);
-            if (floating > 0) Hint($"{floating} floating panel(s). In edit mode, use a panel's grip to move it, flip it, or send its modules back.");
+            SubSection("Downloads");
+            Locked(Toggle("Pulse the border on download", S.DownloadPulse,
+                v => { S.DownloadPulse = v; _dock.SaveSettings(); }),
+                !S.ShowDownloads || !BorderOn, !S.ShowDownloads ? "Show Downloads above to enable the pulse." :
+                Flat ? "Flat style has no border. Choose Glass or Frosted in Lighting & colors." :
+                "Border effect is Off in Lighting & colors.");
+        }
 
-            SubSection("Position");
-            Pills("Direction", new[] { "Horizontal", "Vertical" }, S.Vertical ? "Vertical" : "Horizontal",
-                v => { S.Vertical = v == "Vertical"; Changed(); Rebuild(); });
-            if (S.Vertical) Pills("Sits at the", new[] { "Left", "Right" }, S.VerticalEdge, v => { S.VerticalEdge = v; Changed(); });
-            else Pills("Sits at the", new[] { "Bottom", "Top" }, S.HorizontalEdge, v => { S.HorizontalEdge = v; Changed(); });
-            SliderRow("Dock size", 70, 150, Math.Round(S.DockScale * 100), v => $"{v:0}%", v => { S.DockScale = v / 100; Changed(); });
+        private void PageLayout()
+        {
+            Section("Position & windows");
+            int floating = S.Panels.Count(p => !p.IsMain);
+            int main = S.Panels.First(p => p.IsMain).Modules.Count;
+            Hint($"{main} modules on the main dock   ·   {floating} floating panels   ·   {S.HiddenModules.Count} hidden");
+            Actions(("Manage modules", () => ShowPage("Modules")), ("Edit layout", () => _dock.SetEditMode(true)));
+            SubSection("Main dock");
+            Group(MainEmpty, EmptyReason, () =>
+            {
+                Pills("Screen edge", new[] { "Left", "Top", "Right", "Bottom" },
+                    S.Vertical ? S.VerticalEdge : S.HorizontalEdge, edge =>
+                    {
+                        S.Vertical = edge is "Left" or "Right";
+                        if (S.Vertical) S.VerticalEdge = edge; else S.HorizontalEdge = edge;
+                        Changed();
+                    });
+                SliderRow("Dock size", 70, 150, Math.Round(S.DockScale * 100), v => $"{v:0}%",
+                    v => { S.DockScale = v / 100; Changed(); });
+                MonitorChoice();
+            });
+            WindowOptions();
+            PageTaskbar();
+        }
+
+        private void MonitorChoice()
+        {
             var monitors = Monitors.Choices();
+            if (monitors.Count <= 1)
+            {
+                Hint("Display   ·   " + (monitors.Count == 1 ? monitors[0].label : "Main monitor"));
+                return;
+            }
             var ids = new System.Collections.Generic.List<string> { Monitors.Primary, Monitors.FollowMouse };
             ids.AddRange(monitors.Select(m => m.id));
             string current = ids.Contains(S.DockMonitor) ? S.DockMonitor : Monitors.Primary;
             Pills("Monitor", ids.ToArray(), current, v => { S.DockMonitor = v; _dock.SaveSettings(); _dock.ApplyMonitorChoice(); },
                 v => v == Monitors.Primary ? "Main monitor" : v == Monitors.FollowMouse ? "Follow the mouse"
                     : monitors.First(m => m.id == v).label);
-            Hint(monitors.Count > 1
-                ? $"{monitors.Count} monitors found. \"Follow the mouse\" moves the dock to whichever monitor you're using. Floating panels can sit on any monitor."
-                : "Only one monitor is connected right now. Plug in another and it shows up here.");
-
-            SubSection("Window behavior");
-            Toggle("Keep the dock on top of other windows", S.DockOnTop, v => { S.DockOnTop = v; Changed(); Rebuild(); },
-                S.DockOnTop
-                    ? "The dock floats over everything." + (S.GameModeEnabled ? " It hides while a game or app is full screen, and comes back afterwards." : " (Game mode is off, so it stays visible over full-screen apps too.)")
-                    : "The dock sits behind your apps like a normal window and never disappears. Press Ctrl+Alt+D to bring it to the front, and again to hide it.");
-            Toggle("Show the dock while Alt+Tab is open", S.ShowOnAltTab, v => { S.ShowOnAltTab = v; Changed(); },
-                S.DockOnTop
-                    ? "Brings the dock back during Alt+Tab if game mode has hidden it."
-                    : "Hold Alt+Tab and the dock comes to the front; let go and it slips back behind the app you picked. (If you hid it with Ctrl+Alt+D, it stays hidden.)");
+            Hint("Follow the mouse moves only the main dock.");
         }
 
-        /// <summary>Grays out a setting that SignalRGB is controlling, and says so on hover.</summary>
-        private static void Locked(UIElement row, bool locked, string why = "SignalRGB is controlling this. Change it under SignalRGB lights, above.")
+        private void WindowOptions()
         {
-            if (!locked || row == null) return;
-            row.IsEnabled = false;
-            row.Opacity = 0.4;
-            if (row is FrameworkElement fe) { fe.ToolTip = why; ToolTipService.SetShowOnDisabled(fe, true); }
+            SubSection("Window behavior");
+            Toggle("Always on top", S.DockOnTop, v => { S.DockOnTop = v; Changed(); Rebuild(); },
+                S.DockOnTop ? "Game mode can hide the dock in full screen." : "Other windows can cover the dock.");
+            Locked(Toggle("Bring forward during Alt+Tab", S.ShowOnAltTab, v => { S.ShowOnAltTab = v; Changed(); }),
+                S.DockOnTop && !S.GameModeEnabled, "Always on top is on and Game mode detection is off. The dock already stays in front.");
         }
 
         private void PageAppearance()
         {
-            Section("Look, lights and SignalRGB");
-            bool srgb = S.SignalRgbEnabled, sBorder = srgb && S.ZoneEdge, sBody = srgb && S.ZoneGlass;
-            string style = sBody ? "Frosted" : S.DockStyle;
-
-            // SignalRGB first: what it controls decides which settings below are yours to change.
+            Section("Lighting & colors");
             SignalRgbSection();
-
-            SubSection("Dock style");
-            Locked(Pills("Style", new[] { "Glass", "Frosted", "Flat" }, style, v => { S.DockStyle = v; Changed(); Rebuild(); },
-                v => v == "Frosted" ? "Frosted neon" : v), sBody, "SignalRGB lights the whole body, so the dock uses the Frosted neon glass. Change it under SignalRGB lights, above.");
+            SubSection("Surface");
+            string style = BodySync ? "Frosted" : S.DockStyle;
+            Locked(Pills("Dock style", new[] { "Glass", "Frosted", "Flat" }, style,
+                v => { S.DockStyle = v; Changed(); Rebuild(); }), BodySync,
+                "SignalRGB controls the body and requires Frosted. Select Border or Neither to choose another style.");
             if (style == "Frosted")
             {
                 SliderRow("Color strength", 10, 90, Math.Round(S.FrostStrength * 100), v => $"{v:0}%", v => { S.FrostStrength = v / 100; _dock.SaveSettings(); });
-                SliderRow("Frost (softness)", 0, 8, S.FrostSoftness, v => $"{v:0}", v => { S.FrostSoftness = (int)Math.Round(v); _dock.SaveSettings(); });
-                Hint(sBody
-                    ? "SignalRGB lights the whole glass. While SignalRGB isn't running, it glows with your own colors instead."
-                    : "The whole glass glows with your own colors: Rainbow neon gives a rainbow wave, any other style a slow wave between your two colors. To let SignalRGB light it, choose Whole body under SignalRGB lights.");
+                SliderRow("Softness", 0, 8, S.FrostSoftness, v => $"{v:0}", v => { S.FrostSoftness = (int)Math.Round(v); _dock.SaveSettings(); });
             }
-            else if (style == "Flat")
-            {
+            else if (Flat)
                 SliderRow("Panel opacity", 10, 90, Math.Round(S.FlatOpacity * 100), v => $"{v:0}%", v => { S.FlatOpacity = v / 100; Changed(); });
-                Hint("No blur, border or neon: a flat panel colored from the part of your wallpaper behind the dock, so it looks built into the desktop. App underglow and gauge rings still follow SignalRGB.");
-            }
+            else SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); });
 
-            SubSection("Colors and glass");
-            ColorRow("Primary color", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
-            ColorRow("Accent color", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
-            Toggle("Match colors to my wallpaper", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); });
-            Locked(SliderRow("Glass tint", 5, 85, S.Tint * 100, v => $"{v:0}%", v => { S.Tint = v / 100; Changed(); }),
-                style != "Glass", style == "Flat" ? "Flat style uses Panel opacity instead." : "The Frosted neon glass uses Color strength instead.");
-
-            SubSection("Neon border");
-            if (style == "Flat") { Hint("Flat style has no neon border."); }
-            else
+            SubSection("Palette");
+            Toggle("Use wallpaper colors", S.UseWallpaperColors, v => { S.UseWallpaperColors = v; Changed(); Rebuild(); });
+            Group(S.UseWallpaperColors, "Turn off Use wallpaper colors to choose the palette.", () =>
             {
-                string why = "SignalRGB is lighting the border. Change it under SignalRGB lights, above.";
-                Locked(Pills("Style", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode, v => { S.NeonMode = v; Changed(); }), sBorder, why);
-                SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); });
-                Locked(SliderRow("Color-shift speed", 1, 10, Math.Round(S.NeonSpeed / 0.3), v => $"{v:0}", v => { S.NeonSpeed = v * 0.3; Changed(); }), sBorder, why);
-                Hint(sBorder
-                    ? "SignalRGB is lighting the border; glow strength still sets how far its light spreads."
-                    : "Comet runs a light around the border with a fading tail; Flow drifts between your two colors; Rainbow cycles every color. Glow strength 0 keeps just the thin line.");
-            }
-            Hint("App icon size and names are under Apps and lists.");
+                ColorRow("Primary", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
+                ColorRow("Accent", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
+            });
+            SubSection("Border and motion");
+            bool localBody = style == "Frosted" && !(BodySync && _dock.SignalRgbStreaming);
+            bool synced = EdgeSync && _dock.SignalRgbStreaming;
+            Group(Flat, "Flat style has no border or motion. Choose Glass or Frosted.", () =>
+            {
+                Locked(Pills("Border effect", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode,
+                    v => { S.NeonMode = v; Changed(); Rebuild(); }), synced && !localBody,
+                    "SignalRGB controls the border. Change SignalRGB zones to Body or Neither.");
+                Locked(SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); }),
+                    !Flat && !BorderOn, "Select a border effect to enable glow.");
+                bool moving = localBody || (!synced && S.NeonMode is "Comet" or "Flow" or "Rainbow");
+                Locked(SliderRow("Animation speed", 1, 10, Math.Round(S.NeonSpeed / .3), v => $"{v:0}", v => { S.NeonSpeed = v * .3; Changed(); }),
+                    !Flat && !moving, synced ? "SignalRGB controls animation speed." : "Border effect is " + S.NeonMode + ". Choose a moving effect.");
+            });
+            if (localBody) Hint("Animation speed also controls Frosted glass. Rainbow changes the body colors even when SignalRGB controls only the border.");
+            if (EdgeSync && !synced) Hint("SignalRGB is waiting for a scene. Local effects apply until it connects.");
+            if (S.SignalRgbEnabled) Effects();
         }
 
         private void SignalRgbSection()
         {
-            SubSection("SignalRGB");
+
             Toggle("SignalRGB control", S.SignalRgbEnabled, v => { S.SignalRgbEnabled = v; Changed(); Rebuild(); },
                 "Turn this on, then use \"Add or update in SignalRGB\" once. The dock then appears under Devices in SignalRGB.");
             _srgbStatus = Hint("");
             RefreshStatus();
-            if (!S.SignalRgbEnabled) return;
-                var install = Ui.Button("Add or update in SignalRGB");
-                install.HorizontalAlignment = HorizontalAlignment.Left;
-                install.Click += (s, e) =>
-                {
-                    if (SignalRgbService.OpenAddonInstall())
-                        MessageBox.Show(this, "SignalRGB will open and ask to install the SpectraDock add-on. Approve it, " +
-                            "then \"SpectraDock\" appears under Devices. Place it on your layout like any other device.\n\n" +
-                            "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
-                            "SpectraDock", MessageBoxButton.OK, MessageBoxImage.Information);
-                    else install.Content = "Couldn't open SignalRGB. Is it installed?";
-                };
-                _root.Children.Add(install);
+            if (!S.SignalRgbEnabled) { Hint("Enable SignalRGB control to configure zones and effects."); return; }
+            var install = Ui.Button("Add or update in SignalRGB");
+            install.HorizontalAlignment = HorizontalAlignment.Left;
+            install.Click += (s, e) =>
+            {
+                if (SignalRgbService.OpenAddonInstall())
+                    MessageBox.Show(this, "SignalRGB will open and ask to install the SpectraDock add-on. Approve it, " +
+                        "then \"SpectraDock\" appears under Devices. Place it on your layout like any other device.\n\n" +
+                        "If SignalRGB doesn't open, add this under SignalRGB > Settings > Add-ons:\n" + SignalRgbService.AddonRepo,
+                        "SpectraDock", MessageBoxButton.OK, MessageBoxImage.Information);
+                else install.Content = "Couldn't open SignalRGB. Is it installed?";
+            };
+            _root.Children.Add(install);
 
             string lights = S.ZoneEdge && S.ZoneGlass ? "Both" : S.ZoneEdge ? "Border" : S.ZoneGlass ? "Body" : "Neither";
-            Pills("SignalRGB lights", new[] { "Border", "Body", "Both", "Neither" }, lights, v =>
+            Pills("SignalRGB zones", new[] { "Border", "Body", "Both", "Neither" }, lights, v =>
             {
                 S.ZoneEdge = v == "Border" || v == "Both";
                 S.ZoneGlass = v == "Body" || v == "Both";
                 Changed(); Rebuild();
             }, v => v == "Border" ? "Outside border" : v == "Body" ? "Whole body" : v);
-            Hint("Whole body lights the entire glass, so the dock switches to the Frosted neon glass. Settings that would fight SignalRGB are grayed out below.");
-            Toggle("Also light the app underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); });
-            Toggle("Also light the gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }, "Alerts always stay red so they're easy to spot.");
-                Hint("Effects: pick from your library (needs SignalRGB Pro with SignalRGB open) or type the exact name. Leave blank to skip.");
-                EffectRow("Effect while gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
-                EffectRow("Effect during a heat alert", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
-                EffectRow("Go back to this effect", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-                Hint("With SignalRGB Pro the dock remembers your current effect automatically; otherwise it switches back to the effect above.");
+            if (Flat && S.ZoneEdge) Hint("Flat style hides the border. Select Glass or Frosted to see border lighting.");
+            Locked(Toggle("App underglow", S.ZoneUnderglow, v => { S.ZoneUnderglow = v; Changed(); }),
+                !VisibleModule(ModuleIds.Apps), "Show Apps in Modules to use underglow.");
+            Locked(Toggle("Gauge rings", S.ZoneRings, v => { S.ZoneRings = v; Changed(); }),
+                !VisibleModule(ModuleIds.Gauges), "Show Gauges in Modules to light the rings.");
         }
+
+        private void Effects()
+        {
+            SubSection("SignalRGB effects");
+            Hint("Type an effect name or pick one from SignalRGB Pro. Leave blank to skip.");
+            var game = EffectRow("While gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
+            Locked(game, !S.GameModeEnabled, "Enable full-screen detection in Game mode.");
+            var alert = EffectRow("During alerts", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
+            Locked(alert, !S.AlertsEnabled, "Enable Alerts in Gauges & alerts.");
+            var restore = EffectRow("Fallback after effects", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
+            var why = Reason("Set an active gaming or alert effect above to use a fallback.");
+            _root.Children.Add(why);
+            void UpdateFallback()
+            {
+                bool active = (S.GameModeEnabled && !string.IsNullOrWhiteSpace(EffectInput(game).Text))
+                    || (S.AlertsEnabled && !string.IsNullOrWhiteSpace(EffectInput(alert).Text));
+                restore.IsEnabled = active;
+                restore.Opacity = active ? 1 : .51;
+                why.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+            }
+            EffectInput(game).TextChanged += (_, _) => UpdateFallback();
+            EffectInput(alert).TextChanged += (_, _) => UpdateFallback();
+            UpdateFallback();
+        }
+
+        private static TextBox EffectInput(Grid row) => (TextBox)((StackPanel)row.Children[1]).Children[0];
 
         private void PageGauges()
         {
-            Section("Gauges and alerts");
-            ModulePlacement(ModuleIds.Gauges, "Show the gauges");
+            Section("Gauges & alerts");
+            if (!VisibleModule(ModuleIds.Gauges)) Hint("Gauges are hidden in Modules. Alerts can still run in the background.");
 
             bool needsPawn = !SensorHost.PawnIoInstalled() || _dock.LastSensors?.CpuNeedsPawnIo == true;
             if (needsPawn)
@@ -410,13 +524,20 @@ namespace NexusDock.Views
                 note.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10));
             }
 
-            SubSection("Alerts");
-            Toggle("Thermal alerts", S.AlertsEnabled, v => { S.AlertsEnabled = v; Changed(); },
-                "A gauge turns red and pulses when it passes its limit." + (S.SignalRgbEnabled ? " SignalRGB can also switch effect (Look, lights and SignalRGB)." : ""));
-            SliderRow("CPU alert at", 60, 100, S.CpuLimit, v => $"{v:0}°C", v => { S.CpuLimit = Math.Round(v); Changed(); });
-            SliderRow("GPU alert at", 60, 100, S.GpuLimit, v => $"{v:0}°C", v => { S.GpuLimit = Math.Round(v); Changed(); });
-            SliderRow("RAM alert at", 60, 100, S.RamLimit, v => $"{v:0}% used", v => { S.RamLimit = Math.Round(v); Changed(); });
+            Toggle("Alerts", S.AlertsEnabled, v => { S.AlertsEnabled = v; Changed(); Rebuild(); },
+                "Notify after five consecutive readings over a limit.");
+            SubSection("Gauge and alert limits");
+            bool colors = VisibleModule(ModuleIds.Gauges) && !(S.SignalRgbEnabled && S.ZoneRings && _dock.SignalRgbStreaming);
+            if (colors && !S.AlertsEnabled) Hint("Alerts are off. The limits still set the warning colors on the gauges.");
+            Group(!S.AlertsEnabled && !colors, VisibleModule(ModuleIds.Gauges)
+                ? "Alerts are off and SignalRGB controls Gauge rings. Enable Alerts or disable ring sync."
+                : "Alerts are off and Gauges are hidden in Modules. Enable either to use limits.", () =>
+            {
+                SliderRow("CPU limit", 60, 100, S.CpuLimit, v => $"{v:0}°C", v => { S.CpuLimit = Math.Round(v); Changed(); });
+                SliderRow("GPU limit", 60, 100, S.GpuLimit, v => $"{v:0}°C", v => { S.GpuLimit = Math.Round(v); Changed(); });
+                SliderRow("RAM limit", 60, 100, S.RamLimit, v => $"{v:0}% used", v => { S.RamLimit = Math.Round(v); Changed(); });
 
+            });
             SubSection("Sensors");
             _sensorStatus = Hint(_dock.SensorStatus);
             Hint("CPU and GPU temperatures need admin rights, so a small helper runs elevated. Approve it once here and Windows won't ask again.");
@@ -460,139 +581,117 @@ namespace NexusDock.Views
 
         private void PageApps()
         {
-            Section("Apps and lists");
-            ModulePlacement(ModuleIds.Apps, "Show the app icons");
-            SubSection("List tabs");
-            ModulePlacement(ModuleIds.Tabs, "Show the list tabs");
-            Hint("The tabs switch between Top used and your own lists. Middle-click a tab to open every app in that list.");
-            SubSection("Icons");
-            SliderRow("App icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
-            Toggle("Animate icons on hover", S.AnimateIcons, v => { S.AnimateIcons = v; _dock.SaveSettings(); },
-                "Enlarge pinned and running app icons without shifting nearby items. Follows Windows animation preferences.");
-            Toggle("Show app names under icons", S.ShowLabels, v => { S.ShowLabels = v; Changed(); });
-
-            SubSection("Top used and context");
-            Toggle("Context-aware dock", S.ContextAware, v => { S.ContextAware = v; Changed(); },
-                "When an app from one of your lists is in front, the dock switches to that list, then goes back to yours afterwards. Click a tab yourself to override.");
-            SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
-            if (S.TopOrder.Count > 0)
+            Section("Apps & lists");
+            bool apps = VisibleModule(ModuleIds.Apps), running = VisibleModule(ModuleIds.Running);
+            bool lists = apps || VisibleModule(ModuleIds.Tabs);
+            Actions(("Manage visible modules", () => ShowPage("Modules")));
+            SubSection("App icons");
+            Group(!apps, "Show Apps in Modules to change pinned icons.", () =>
             {
-                var resort = Ui.Button("Sort Top used by use again (forget the order I dragged)");
-                resort.HorizontalAlignment = HorizontalAlignment.Left;
-                resort.Click += (s, e) => { S.TopOrder.Clear(); Changed(true); Rebuild(); };
-                _root.Children.Add(resort);
-            }
-            if (S.HiddenFromTop.Count > 0)
+                SliderRow("Pinned icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
+                Toggle("Show app names", S.ShowLabels, v => { S.ShowLabels = v; Changed(); });
+            });
+            Locked(Toggle("Animate icons on hover", S.AnimateIcons, v => { S.AnimateIcons = v; _dock.SaveSettings(); }),
+                (!apps && !running) || !SystemParameters.ClientAreaAnimation,
+                !SystemParameters.ClientAreaAnimation ? "Enable Animation effects in Windows accessibility settings." : "Show Apps or Running apps in Modules.");
+            Locked(Toggle("Window previews on hover", S.ShowWindowPreviews, v => { S.ShowWindowPreviews = v; Changed(); }),
+                !apps && !running, "Show Apps or Running apps in Modules.");
+            Locked(Toggle("Include background apps", S.RunningShowBackground, v => { S.RunningShowBackground = v; Changed(); }),
+                !running, "Show Running apps in Modules to include tray apps.");
+            SubSection("App groups");
+            Locked(Toggle("Context-aware dock", S.ContextAware, v => { S.ContextAware = v; Changed(); Rebuild(); },
+                "Switch lists when an app gains focus. Select a tab to override."), !lists, "Show Apps or List tabs in Modules.");
+            Group(!lists, "Show Apps or List tabs in Modules to use Top used.", () =>
             {
-                var unhide = Ui.Button($"Show {S.HiddenFromTop.Count} removed app(s) in Top used again");
-                unhide.HorizontalAlignment = HorizontalAlignment.Left;
-                unhide.Click += (s, e) => { S.HiddenFromTop.Clear(); Changed(true); Rebuild(); };
-                _root.Children.Add(unhide);
-            }
+                SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
+                if (S.TopOrder.Count > 0)
+                {
+                    var resort = Ui.Button("Sort Top used by use again (forget the order I dragged)");
+                    resort.HorizontalAlignment = HorizontalAlignment.Left;
+                    resort.Click += (s, e) => { S.TopOrder.Clear(); Changed(true); Rebuild(); };
+                    _root.Children.Add(resort);
+                }
+                if (S.HiddenFromTop.Count > 0)
+                {
+                    var unhide = Ui.Button($"Show {S.HiddenFromTop.Count} removed app(s) in Top used again");
+                    unhide.HorizontalAlignment = HorizontalAlignment.Left;
+                    unhide.Click += (s, e) => { S.HiddenFromTop.Clear(); Changed(true); Rebuild(); };
+                    _root.Children.Add(unhide);
+                }
+            });
             SubSection("Your lists");
             foreach (var list in S.Lists.ToList()) ListEditor(list);
             var add = Ui.Button("+ New list");
             add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Click += (s, e) => { S.Lists.Add(new AppList { Name = "List " + (S.Lists.Count + 1) }); Changed(true); Rebuild(); };
+            add.Click += (s, e) => { var created = new AppList { Name = "List " + (S.Lists.Count + 1) }; S.Lists.Add(created); _expanded.Add(created.Id); Changed(true); Rebuild(); };
             _root.Children.Add(add);
             Hint("Tip: drag .exe files or shortcuts onto the dock to pin them. Middle-click a list's tab to open all of its apps.");
         }
 
 
 
-        private void PageMedia()
-        {
-            Section("Media");
-            ModulePlacement(ModuleIds.Media, "Show media controls");
-            Hint("Appears while something is playing in Spotify, your browser or any app that uses Windows' media controls.");
-        }
-
-        private void PageRunning()
-        {
-            Section("Running apps");
-            ModulePlacement(ModuleIds.Running, "Show running apps");
-            Hint("Apps you have open, like the taskbar. Click to open, right-click to close or pin.");
-            Toggle("Window previews on hover", S.ShowWindowPreviews, v => { S.ShowWindowPreviews = v; Changed(); },
-                "Hover an open app, here or in your lists, to see live thumbnails of its windows. Click one to switch to it, or × to close it.");
-            Toggle("Also show background apps", S.RunningShowBackground, v => { S.RunningShowBackground = v; Changed(); },
-                "Adds apps that are running with no open window, such as Discord, Steam or SignalRGB minimized to the tray. They show slightly dimmed.");
-        }
-
-        private void PageConnections()
-        {
-            Section("Connections");
-            ModulePlacement(ModuleIds.Connections, "Show Wi-Fi, Ethernet and Bluetooth status");
-            Hint("Icons light up when connected. Hover for details; click for quick actions. Windows may need Location turned on to show your Wi-Fi network's name.");
-        }
-
-        private void PageDownloads()
-        {
-            Section("Downloads");
-            ModulePlacement(ModuleIds.Downloads, "Show the downloads shelf");
-            Hint("Your newest downloads, ready to open or drag into any app. A badge counts new ones.");
-            Toggle("Pulse the neon border when a download finishes", S.DownloadPulse, v => { S.DownloadPulse = v; _dock.SaveSettings(); });
-        }
-
         private void PageTools()
         {
-            Section("Tools and Start");
-            ModulePlacement(ModuleIds.Tools, "Show the tools");
-            Hint("Choose which shortcuts the tools show.");
-            void Tool(string label, bool value, Action<bool> set, string hint = null) =>
-                Toggle(label, value, v => { set(v); Changed(); Rebuild(); }, hint);
-            Tool("File Explorer (normal, or an admin file browser and terminal)", S.ShowExplorer, v => S.ShowExplorer = v);
-            Tool("Command Prompt", S.ShowCmd, v => S.ShowCmd = v);
-            if (S.ShowCmd) OpenAsPills("Command Prompt opens", S.CmdOpenAs, v => S.CmdOpenAs = v);
-            Tool("PowerShell", S.ShowPowerShell, v => S.ShowPowerShell = v,
-                S.ShowPowerShell ? "Uses PowerShell 7 if it's installed, otherwise the Windows PowerShell built into Windows." : null);
-            if (S.ShowPowerShell) OpenAsPills("PowerShell opens", S.PowerShellOpenAs, v => S.PowerShellOpenAs = v);
-            Tool("Task Manager", S.ShowTaskManager, v => S.ShowTaskManager = v);
-            if (S.ShowTaskManager) OpenAsPills("Task Manager opens", S.TaskManagerOpenAs, v => S.TaskManagerOpenAs = v);
-            Tool("PC care (clean junk, startup apps, repair Windows)", S.ShowPcCare, v => S.ShowPcCare = v);
-            Tool("All apps", S.ShowAllApps, v => S.ShowAllApps = v);
-            Tool("Audio output switcher", S.ShowAudio, v => S.ShowAudio = v);
-            Tool("Switch horizontal / vertical", S.ShowRotate, v => S.ShowRotate = v);
-            Tool("Power (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => S.ShowPower = v,
-                "Shut down, restart and sign out always ask you to confirm first.");
-            Hint("The Settings button always stays in Tools, so settings are never hard to find.");
-            SubSection("Start button");
-            ModulePlacement(ModuleIds.Start, "Show the Start button");
+            Section("Tools & launch");
+            bool hidden = !VisibleModule(ModuleIds.Tools);
+            Group(hidden, "Tools is hidden. Open Modules and select Show beside Tools.", () =>
+            {
+                void Tool(string label, bool value, Action<bool> set, string hint = null) =>
+                    Toggle(label, value, v => { set(v); Changed(); Rebuild(); }, hint);
+                void Launch(string tool, bool enabled, string current, Action<string> set) =>
+                    Locked(Pills(tool + " opens", new[] { "Ask", "Normal", "Admin" }, current,
+                        v => { set(v); Changed(); }, v => v == "Admin" ? "Administrator" : v), !hidden && !enabled, "Turn on " + tool + " above to choose how it opens.");
+                SubSection("Launch permissions");
+                Hint("Ask lets you choose each time. Windows handles administrator approval.");
+                Tool("Command Prompt", S.ShowCmd, v => S.ShowCmd = v);
+                Launch("Command Prompt", S.ShowCmd, S.CmdOpenAs, v => S.CmdOpenAs = v);
+                Tool("PowerShell", S.ShowPowerShell, v => S.ShowPowerShell = v,
+                    S.ShowPowerShell ? "Uses PowerShell 7 if it's installed, otherwise the Windows PowerShell built into Windows." : null);
+                Launch("PowerShell", S.ShowPowerShell, S.PowerShellOpenAs, v => S.PowerShellOpenAs = v);
+                Tool("Task Manager", S.ShowTaskManager, v => S.ShowTaskManager = v);
+                Launch("Task Manager", S.ShowTaskManager, S.TaskManagerOpenAs, v => S.TaskManagerOpenAs = v);
+                SubSection("Shortcuts");
+                Tool("File Explorer", S.ShowExplorer, v => S.ShowExplorer = v);
+                Tool("PC care", S.ShowPcCare, v => S.ShowPcCare = v);
+                Tool("All apps", S.ShowAllApps, v => S.ShowAllApps = v);
+                Tool("Audio output switcher", S.ShowAudio, v => S.ShowAudio = v);
+                Tool("Switch horizontal / vertical", S.ShowRotate, v => S.ShowRotate = v);
+                Tool("Power (shut down, restart, sleep, lock, sign out)", S.ShowPower, v => S.ShowPower = v,
+                    "Shut down, restart and sign out always ask you to confirm first.");
+            });
+            if (hidden) Hint("Settings stays available from the system tray.");
+            Actions(("Manage Tools and Start", () => ShowPage("Modules")));
         }
-
-        private void OpenAsPills(string label, string current, Action<string> set) =>
-            Pills(label, new[] { "Ask", "Normal", "Admin" }, current, v => { set(v); Changed(); },
-                v => v == "Ask" ? "ask each time" : v == "Admin" ? "as administrator" : "normally");
 
         private void PageTaskbar()
         {
-            Section("Windows taskbar");
+            SubSection("Windows taskbar");
 
             UIElement keep = null;
             Toggle("Auto-hide taskbar", S.AutoHideTaskbar, v =>
             {
                 S.AutoHideTaskbar = v;
-                if (!v) S.KeepTaskbarHidden = false;
                 Changed();
                 Rebuild();
             });
             keep = Toggle("Keep it hidden", S.KeepTaskbarHidden, v => { S.KeepTaskbarHidden = v; Changed(); },
                 "Stops it sliding up by accident. Ctrl+Alt+T to peek; the Windows key still opens Start.");
-            keep.IsEnabled = S.AutoHideTaskbar;
-            keep.Opacity = S.AutoHideTaskbar ? 1 : 0.4;
+            Locked(keep, !S.AutoHideTaskbar, "Turn on Auto-hide taskbar to keep it hidden.");
             Hint("Your original taskbar setting comes back when you quit the dock, even after a crash.");
         }
 
         private void PageGame()
         {
             Section("Game mode");
-            Toggle("Detect full-screen games and apps", S.GameModeEnabled, v => { S.GameModeEnabled = v; Changed(); Rebuild(); },
-                "While one is running: " + (S.DockOnTop ? "the dock hides" : "the dock stays where it is (it's set to sit behind windows)") +
-                ", the overlay below can show, and SignalRGB can switch to your gaming effect. Whether the dock hides is set by \"Keep the dock on top\" under Layout and position.");
-            if (!S.GameModeEnabled) return;
-            Toggle("Show a small temperature overlay", S.GameOverlay, v => { S.GameOverlay = v; Changed(); },
-                "Works with borderless/windowed full screen. Exclusive full-screen games draw over it.");
-            Pills("Overlay corner", new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" }, S.OverlayCorner,
-                v => { S.OverlayCorner = v; Changed(); }, v => v.Replace("Top", "Top ").Replace("Bottom", "Bottom ").ToLower().Trim());
+            Toggle("Full-screen detection", S.GameModeEnabled, v => { S.GameModeEnabled = v; Changed(); Rebuild(); },
+                S.DockOnTop ? "Hide the dock when a full-screen app is in front." : "Always on top is off. The dock stays behind the game.");
+            Locked(Toggle("Temperature overlay", S.GameOverlay, v => { S.GameOverlay = v; Changed(); Rebuild(); },
+                "Visible over borderless games. Exclusive full screen can cover it."),
+                !S.GameModeEnabled, "Turn on Full-screen detection to use the overlay.");
+            Locked(Pills("Overlay corner", new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" }, S.OverlayCorner,
+                v => { S.OverlayCorner = v; Changed(); }, v => v.Replace("Top", "Top ").Replace("Bottom", "Bottom ").ToLower().Trim()),
+                !S.GameModeEnabled || !S.GameOverlay, !S.GameModeEnabled ? "Full-screen detection is off." : "Turn on Temperature overlay to choose its corner.");
+            Actions(("Window behavior", () => ShowPage("Layout")), ("Lighting & colors", () => ShowPage("Appearance")));
         }
 
         private void PagePcCare()
@@ -627,7 +726,7 @@ namespace NexusDock.Views
 
         private void PageGeneral()
         {
-            Section("General");
+            Section("General & backup");
             SubSection("Startup");
             Toggle("Start SpectraDock with Windows", StartupService.StartsWithWindows(), v => { StartupService.SetStartWithWindows(v); S.StartWithWindows = v; Changed(); });
 
@@ -636,7 +735,9 @@ namespace NexusDock.Views
             {
                 Text = (UpdateService.CurrentBuild > 0 ? $"You're running {Log.BuildLabel}." : "This is a local test build, so it doesn't update itself.")
                     + "\nMemory right now: " + Log.MemoryLine(),
-                Foreground = Ui.Dim, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap
+                Foreground = Ui.Dim,
+                Margin = new Thickness(0, 0, 0, 8),
+                TextWrapping = TextWrapping.Wrap
             });
             Toggle("Check for updates automatically", S.AutoUpdateCheck, v => { S.AutoUpdateCheck = v; Changed(); },
                 "Checks GitHub shortly after the dock starts and every 6 hours. Nothing is downloaded until you say so.");
@@ -654,7 +755,7 @@ namespace NexusDock.Views
                 unskip.Click += (s, e) => { S.SkippedBuild = 0; Changed(); Rebuild(); };
                 _root.Children.Add(unskip);
             }
-        
+
             SubSection("Keyboard shortcuts");
             foreach (var (keys, what) in new[]
             {
@@ -706,7 +807,7 @@ namespace NexusDock.Views
             buttons.Children.Add(logs);
             _root.Children.Add(buttons);
 
-        
+
         }
 
         private void RefreshStatus()
@@ -830,8 +931,12 @@ namespace NexusDock.Views
         {
             var swatch = new Border
             {
-                Width = 56, Height = 24, CornerRadius = new CornerRadius(6), Cursor = Cursors.Hand,
-                BorderBrush = Ui.Line, BorderThickness = new Thickness(1),
+                Width = 56,
+                Height = 24,
+                CornerRadius = new CornerRadius(6),
+                Cursor = Cursors.Hand,
+                BorderBrush = Ui.Line,
+                BorderThickness = new Thickness(1),
                 Background = new SolidColorBrush(DockWindow.ParseColor(get(), Colors.Teal)),
                 ToolTip = "Pick a color"
             };
@@ -867,7 +972,7 @@ namespace NexusDock.Views
         }
 
         /// <summary>Text box for an effect name plus a "Pick…" list of the installed effects when SignalRGB's API answers.</summary>
-        private void EffectRow(string label, string value, Action<string> onChange)
+        private Grid EffectRow(string label, string value, Action<string> onChange)
         {
             var box = DarkTextBox(value, 170);
             box.LostFocus += (s, e) => onChange(box.Text.Trim());
@@ -875,8 +980,14 @@ namespace NexusDock.Views
             pick.Padding = new Thickness(8, 3, 8, 3);
             pick.Margin = new Thickness(6, 0, 0, 0);
             var popup = new Popup { PlacementTarget = box, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
-            var listBox = new ListBox { MaxHeight = 300, Width = 260, Background = new SolidColorBrush(Color.FromArgb(245, 14, 28, 32)),
-                Foreground = Ui.Text, BorderBrush = Ui.Line };
+            var listBox = new ListBox
+            {
+                MaxHeight = 300,
+                Width = 260,
+                Background = new SolidColorBrush(Color.FromArgb(245, 14, 28, 32)),
+                Foreground = Ui.Text,
+                BorderBrush = Ui.Line
+            };
             popup.Child = listBox;
             listBox.MouseUp += (s, e) =>
             {
@@ -884,9 +995,11 @@ namespace NexusDock.Views
             };
             pick.Click += async (s, e) =>
             {
+                pick.Content = "Loading…";
                 pick.IsEnabled = false;
                 var names = await SignalRgbService.ListEffectsAsync();
                 pick.IsEnabled = true;
+                pick.Content = "Pick…";
                 if (names == null || names.Count == 0)
                 {
                     pick.ToolTip = "Couldn't read your effects. The list needs SignalRGB Pro, with SignalRGB open. You can still type the name.";
@@ -901,15 +1014,19 @@ namespace NexusDock.Views
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             row.Children.Add(box);
             row.Children.Add(pick);
-            LabeledRow(label, row);
+            return LabeledRow(label, row);
         }
 
+        private readonly System.Collections.Generic.HashSet<string> _expanded = new();
         private void ListEditor(AppList list)
         {
             var card = new Border
             {
-                BorderBrush = Ui.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 8, 12, 10), Margin = new Thickness(0, 8, 0, 4),
+                BorderBrush = Ui.Line,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 8, 12, 10),
+                Margin = new Thickness(0, 8, 0, 4),
                 Background = new SolidColorBrush(Color.FromArgb(25, 255, 255, 255))
             };
             var stack = new StackPanel();
@@ -984,7 +1101,7 @@ namespace NexusDock.Views
             ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ctxRow.Children.Add(new TextBlock { Text = "Show this list while its apps are in front", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            var ctxSwitch = Ui.Switch(list.AutoContext, v => { list.AutoContext = v; _dock.SaveSettings(); });
+            var ctxSwitch = Ui.Switch(list.AutoContext, v => { list.AutoContext = v; _dock.SaveSettings(); Rebuild(); });
             Grid.SetColumn(ctxSwitch, 1);
             ctxRow.Children.Add(ctxSwitch);
             stack.Children.Add(ctxRow);
@@ -1019,6 +1136,16 @@ namespace NexusDock.Views
             };
             trig.Children.Add(addTrig);
             stack.Children.Add(trig);
+            bool visibleLists = VisibleModule(ModuleIds.Apps) || VisibleModule(ModuleIds.Tabs);
+            if (!visibleLists || !S.ContextAware || !list.AutoContext)
+            {
+                string reason = !visibleLists ? "Show Apps or List tabs in Modules." :
+                    !S.ContextAware ? "Enable Context-aware dock under App groups." :
+                    "Turn on automatic switching for this list to add trigger apps.";
+                if (!visibleLists || !S.ContextAware) Dim(ctxRow, reason);
+                Dim(trig, reason);
+                stack.Children.Add(Reason(reason));
+            }
 
             // Apps
             foreach (var app in list.Apps.ToList())
@@ -1087,7 +1214,17 @@ namespace NexusDock.Views
             addRow.Children.Add(addSite);
             addRow.Children.Add(addApp);
             stack.Children.Add(addRow);
-            _root.Children.Add(card);
+            var listPanel = new Expander
+            {
+                Header = $"{list.Name}   ·   {list.Apps.Count} apps",
+                Foreground = Ui.Text,
+                Content = card,
+                Margin = new Thickness(0, 5, 0, 5),
+                IsExpanded = _expanded.Contains(list.Id)
+            };
+            listPanel.Expanded += (_, _) => _expanded.Add(list.Id);
+            listPanel.Collapsed += (_, _) => _expanded.Remove(list.Id);
+            _root.Children.Add(listPanel);
         }
     }
 }
