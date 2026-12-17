@@ -1,6 +1,11 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.FirstOrDefault()=="--wan-practice" && args.Contains("--elevate"))
+{
+    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"));
+    return;
+}
 if (args.SequenceEqual(new[]{"--udp-queue"})) { await QueueComparison.Run(); return; }
 if (args.Length==3 && args[0]=="--practice-dscp" && int.TryParse(args[1],out int adapterIndex) &&
     adapterIndex>0 && args[2]=="--elevate")
@@ -368,13 +373,16 @@ using(var counters=new UdpActivity(false))
 var loadedRule=UdpDecision.Assess(stable,new[]{observation,observation,observation},stream.App,40,now,TrafficLoad.Upload);
 Check(loadedRule.Hold==null && !loadedRule.Improved(new(){14,14,14}) && loadedRule.Improved(new(){13,13,13}),
     "light history isolated and stronger improvement required under load");
+var simulatedTime=DateTimeOffset.UtcNow.AddSeconds(-3);
+NetworkProbe.Sample Probe(double rtt) => new(simulatedTime=simulatedTime.AddMilliseconds(1),"test",5,5,rtt,1);
 foreach(var shift in new[]{new BackgroundRate(0,0),new BackgroundRate(1200,0),new BackgroundRate(350,0),new BackgroundRate(10,500)})
 {
     fake=new FakeTrial();
     var records=new SessionHistory(null);
     coach=new Coach(udpOptions,fake,records,null);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=stream.Datagram with {Variation=6}},Probe(25),inventory);
     var busyStream=stream with {Datagram=stream.Datagram with {Background=upload}};
-    for(int i=0;i<7;i++) coach.Update(i<4?busyStream:busyStream with {Datagram=busyStream.Datagram with {Variation=12}},null,inventory);
+    for(int i=0;i<7;i++) coach.Update(i<4?busyStream:busyStream with {Datagram=busyStream.Datagram with {Variation=12}},Probe(50),inventory);
     Check(fake.Renewals==1,"consistent improvement with competing uploads renews");
     coach.Update(stream with {Datagram=stream.Datagram with {Background=shift,Variation=5}},null,inventory);
     coach.Finish();
@@ -402,8 +410,8 @@ foreach(var light in new[]{8,11})
     fake=new FakeTrial();
     var records=new SessionHistory(null);
     coach=new Coach(udpOptions,fake,records,null);
-    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow with {Variation=light}},null,inventory);
-    for(int i=0;i<3;i++) view=coach.Update(stream with {Datagram=stream.Datagram with {Background=upload,Variation=13}},null,inventory);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow with {Variation=light}},Probe(25),inventory);
+    for(int i=0;i<3;i++) view=coach.Update(stream with {Datagram=stream.Datagram with {Background=upload,Variation=13}},Probe(50),inventory);
     Check(light==8 ? fake.Calls==1 : fake.Calls==0 && view.Decision.Contains("withheld"),
         "same-flow reference distinguishes load-associated change from normal pacing");
     coach.Finish();
@@ -426,6 +434,55 @@ var marked=Enumerable.Repeat("34",10).ToArray();
 Check(GameHeaders.Verified(marked,34) && !GameHeaders.Verified(marked,0) &&
     !GameHeaders.Verified(marked.Take(9).ToArray(),34) && !GameHeaders.Verified(marked.Append("0").ToArray(),34),
     "reject partial or mixed DSCP evidence");
+var pressureStream=stream with {Datagram=stream.Datagram with {Background=upload}};
+foreach(var interruption in new[]{"drop","spike","missing","partial","target","stale","repeat"})
+{
+    fake=new FakeTrial();
+    coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow},Probe(25),inventory);
+    for(int i=0;i<3;i++) coach.Update(pressureStream,Probe(27),inventory);
+    Check(fake.Calls==0,"transfer without matching ICMP delay withheld");
+    for(int i=0;i<2;i++) coach.Update(pressureStream,Probe(45),inventory);
+    Check(fake.Calls==0,"short delay burst insufficient");
+    var elevated=Probe(45);
+    coach.Update(pressureStream,elevated,inventory);
+    Check(fake.Calls==1,"sustained paired delay qualifies");
+    var next=interruption switch {
+        "drop"=>Probe(25), "spike"=>Probe(80), "missing"=>null, "partial"=>Probe(45) with {Received=4},
+        "target"=>Probe(45) with {Target="other"}, "stale"=>Probe(45) with {Timestamp=DateTimeOffset.UtcNow.AddMinutes(-1)},
+        _=>elevated
+    };
+    view=coach.Update(pressureStream,next,inventory);
+    Check(fake.Stops==1 && view.Decision.Contains("inconclusive"),"path evidence rollback "+interruption);
+}
+var comparison=new PathComparison();
+for(int i=0;i<3;i++) comparison.Observe(quietWindow,Probe(20),i,true);
+for(int i=0;i<3;i++) comparison.Observe(pressureStream.Datagram,Probe(50),3+i,true);
+comparison.Observe(pressureStream.Datagram,Probe(55),7,false);
+Check(comparison.Summary is {Light:3,Loaded:3,Delayed:1,LightProbe:20,LoadedProbe:50,LightUdp:9,LoadedUdp:16},
+    "session summary excludes active priority");
+comparison.Observe(pressureStream.Datagram,Probe(50),120005,true);
+Check(!comparison.Sustained && comparison.Reference==null,"expired ICMP baseline withheld");
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null){RequireTransfer=true};
+for(int i=0;i<5;i++) coach.Update(stream,Probe(20),inventory);
+Check(fake.Calls==0,"WAN practice forbids light-traffic trials");
+Check(WanPractice.StopForDelay(33,null) && !WanPractice.StopForDelay(33,82) &&
+    WanPractice.StopForDelay(33,83) && WanPractice.StopForDelay(110,150),"bounded download latency guard");
+var replayRtt=new[]{31.6,34.8,33,32.8,35.8,29.2,29.8,45,44,41.6,46.2,45.8,47.4,42.2,36.2,24.8,29,24};
+var replayUdp=new[]{3.40,4.99,3.95,6.60,3.74,3.48,5.28,3.98,4.65,4.58,4.88,3.50,7.25,6.08,5.19,4.89,5.13,6.72};
+var replayDown=new[]{25,16,19,1738,1850,2004,1915,1643,1495,2161,1436,20,57,18,44,50,19,22};
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+int longest=0;
+for(int i=0;i<replayRtt.Length;i++)
+{
+    var timing=quietWindow with {Variation=replayUdp[i],Background=new BackgroundRate(20,replayDown[i])};
+    coach.Update(stream with {Datagram=timing},Probe(replayRtt[i]),inventory);
+    longest=Math.Max(longest,coach.ProbePath.Elevated);
+}
+Check(fake.Calls==0 && longest==2 && coach.ProbePath.Summary is {Light:10,Loaded:8,Delayed:0},
+    "Predecessor WAN replay withholds priority across transient delay");
 class FakeTrial : ITrial
 {
     public int Renewals;

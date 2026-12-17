@@ -17,9 +17,9 @@ internal static class QueueComparison
         var coach=new Coach(new Options(Monitoring.Auto,OptimizationMode:Optimization.Autonomous,
             AuthorizedApp:"queue.exe",TraceUdp:true,AutoUdp:true,Continuous:true),policy,new SessionHistory(null),null);
         var samples=new List<double>();
-        for(int phase=0;phase<8;phase++)
+        for(int phase=-3;phase<8;phase++)
         {
-            bool backlog=phase<7;
+            bool backlog=phase>=0 && phase<7;
             bool priority=policy.Verified;
             var times=new List<double>();
             var clock=Stopwatch.StartNew();
@@ -39,16 +39,16 @@ internal static class QueueComparison
                 if(reply.Buffer[0]!=i) throw new IOException("Unexpected echo");
             }
             double variation=Enumerable.Range(2,times.Count-2).Average(i=>Math.Abs(times[i]-2*times[i-1]+times[i-2]));
-            samples.Add(variation);
+            if(phase>=0) samples.Add(variation);
             var w=new UdpWindow("","loopback",variation,35000/(times.Last()-times.First()),
                 36,36,new BackgroundRate(backlog ? 500 : 0,0));
             var view=coach.Update(new NexusDock.NetworkIntelligence.Activity("queue.exe",Environment.ProcessId,
-                "UDP","","",Udp:1,Datagram:w),null,"");
-            Console.WriteLine($"Loopback {phase+1} arrival variation {variation:F2} ms. {view.Decision}");
+                "UDP","","",Udp:1,Datagram:w),new NetworkProbe.Sample(DateTimeOffset.UtcNow,"simulated",5,5,backlog?55:20,0),"");
+            Console.WriteLine($"Loopback {phase+4} arrival variation {variation:F2} ms. {view.Decision}");
         }
         coach.Finish();
         if(policy.Calls!=1 || policy.Renewals!=1 || policy.Stops!=1 || policy.Busy)
             throw new Exception("Queue comparison inconclusive");
-        Console.WriteLine($"288 UDP echoes. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Renewal then rollback verified.");
+        Console.WriteLine($"396 UDP echoes, simulated probe delay. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Renewal then rollback verified.");
     }
 }

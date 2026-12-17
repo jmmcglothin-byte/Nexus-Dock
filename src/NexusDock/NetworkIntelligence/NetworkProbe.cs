@@ -24,7 +24,7 @@ namespace NexusDock.NetworkIntelligence
         }
 
         public static async Task<Sample> MeasureAsync(string target, int count,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, Action<long?> observeReply = null)
         {
             if (string.IsNullOrWhiteSpace(target)) throw new ArgumentException("Target required.", nameof(target));
             if (count < 2 || count > 20) throw new ArgumentOutOfRangeException(nameof(count));
@@ -37,6 +37,7 @@ namespace NexusDock.NetworkIntelligence
                 cancellationToken.ThrowIfCancellationRequested();
                 var reply = await ping.SendPingAsync(target, 1000).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
+                observeReply?.Invoke(reply.Status == IPStatus.Success ? reply.RoundtripTime : null);
                 if (reply.Status == IPStatus.Success)
                 {
                     received++;

@@ -24,13 +24,14 @@ internal record PriorityProfile(string Executable, string Protocol, double Revie
 internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
     string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null,
     double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0,
-    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive, TrafficLoad UdpLoad = TrafficLoad.Unknown, double? QuietVariation = null)
+    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive, TrafficLoad UdpLoad = TrafficLoad.Unknown, double? QuietVariation = null, TransferSummary Transfers = null)
 {
     public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
     public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
         $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
         (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)   {UdpOutcome}   Background {UdpLoad}\n" : "") +
         (QuietVariation.HasValue ? $"Same-flow light-traffic median {Ms(QuietVariation)}\n" : "") +
+        (Transfers==null ? "" : Transfers+"\n") +
         $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
 }
 
@@ -114,6 +115,10 @@ internal sealed class Coach
     UdpDecision udpDecision;
     UdpOutcome udpOutcome;
     string udpKey;
+    PathComparison path = new();
+    internal PathComparison ProbePath => path;
+    internal bool RequireTransfer { get; init; }
+    double? loadedRtt;
     readonly UdpDecision.QuietReference quiet = new();
     double? quietVariation;
     BackgroundRate udpLoad;
@@ -159,7 +164,7 @@ internal sealed class Coach
             trialCount, batches == 0 ? null : sum / batches,
             udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals,
             udpTrial ? udpRate : 0, udpOutcome, udpTrial ? udpLoad.Kind : TrafficLoad.Unknown,
-            udpTrial && udpLoad.Kind != TrafficLoad.Light ? quietVariation : null);
+            udpTrial && udpLoad.Kind != TrafficLoad.Light ? quietVariation : null, path.Summary);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -183,6 +188,8 @@ internal sealed class Coach
                 udpTrial = false;
                 udpOutcome = UdpOutcome.Inconclusive;
                 udpDecision = null;
+                path = new();
+                loadedRtt = null;
                 quiet.Clear();
                 quietVariation = null;
                 udpBefore.Clear();
@@ -226,6 +233,10 @@ internal sealed class Coach
                 issues.Add("Concurrent TCP activity");
                 Log("Possible contention. " + a.Competition, true);
             }
+            path.Observe(a.Datagram, sample, Environment.TickCount64, !running && trial?.Busy!=true);
+            if (path.Detail.Length>0) a=a with { Details=a.Details+"\n"+path.Detail };
+            if (path.Sustained && issues.Add("Sustained ICMP delay during transfers"))
+                Log(path.Detail+". This may indicate contention. Game RTT is unknown.");
             if (!running && !attempted) ObserveUdp(a);
             if (options.Tune) Evaluate(a);
             else decision = "Monitoring only. Auto-Tune is off.";
@@ -265,6 +276,16 @@ internal sealed class Coach
         {
             decision = $"UDP arrival variation baseline {udpBefore.Count}/3 elevated intervals";
             if (udpBefore.Count < 3 || trial == null || trial.Busy) return;
+            if (RequireTransfer && udpLoad.Kind == TrafficLoad.Light)
+            {
+                decision = "Waiting for background traffic. No priority requested.";
+                return;
+            }
+            if (udpLoad.Kind != TrafficLoad.Light && (!path.Sustained || quietVariation==null))
+            {
+                decision = "UDP priority withheld. Need a same-flow light baseline and three elevated probe intervals during transfers.";
+                return;
+            }
             udpDecision = UdpDecision.Assess(udpBefore, options.Learn ? history.Rows : Array.Empty<SessionResult>(),
                 a.App, udpRate, DateTimeOffset.UtcNow, udpLoad.Kind, quietVariation);
             if (udpDecision.Hold != null)
@@ -283,10 +304,11 @@ internal sealed class Coach
                     Log(decision, false, true);
                     return;
                 }
+                loadedRtt = path.Sustained ? path.Current : null;
                 running = udpTrial = true;
                 decision = $"Requested UDP DSCP 34 for {a.App}. Background {udpLoad.Kind}. Baseline variation {udpDecision.Baseline:0.#} ms. Required drop {udpDecision.RequiredDrop:0.#} ms.";
                 if (udpLoad.Kind != TrafficLoad.Light && quietVariation.HasValue)
-                    decision += $" Light-traffic median {quietVariation:0.#} ms.";
+                    decision += $" Light-traffic median {quietVariation:0.#} ms. ICMP light {path.Reference:0.#} ms, loaded {loadedRtt:0.#} ms.";
                 Log(decision, false, true);
             }
             return;
@@ -304,6 +326,13 @@ internal sealed class Coach
             Rollback(a.Datagram?.Flow != null && !udpLoad.ComparableForTrial(a.Datagram.Background)
                 ? "Background traffic changed. UDP comparison inconclusive"
                 : "UDP flow, rate or sample quality changed");
+            return;
+        }
+        if (loadedRtt is double anchor && (!path.Sustained || path.Current is not double current ||
+            Math.Abs(current-anchor) > Math.Max(10,anchor*.25)))
+        {
+            udpOutcome=UdpOutcome.Inconclusive;
+            Rollback("ICMP delay changed or evidence expired. UDP comparison inconclusive");
             return;
         }
         if (!trial.Verified)
