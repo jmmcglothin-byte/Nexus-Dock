@@ -184,7 +184,7 @@ internal sealed class UdpActivity : IDisposable
             {
                 double variation = t.Variation / (t.Receives - 2);
                 double rate = 1000 * (t.Receives - 1) / (t.Last - t.First);
-                result = new(value + $"   Dominant flow {rate:0.#}/s in   Arrival variation {variation:0.#} ms (not RTT)",
+                result = new(value + $"\nDominant UDP peer {top.Key.Substring(top.Key.IndexOf('/')+1)}   {rate:0.#}/s in   Arrival variation {variation:0.#} ms (not RTT)",
                     top.Key, variation, rate);
             }
             int sentCount = sent, receivedCount = received;

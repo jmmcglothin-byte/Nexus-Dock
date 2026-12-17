@@ -26,6 +26,7 @@ internal sealed class PolicyTrial : ITrial
     volatile bool verified;
     int renewal;
     public void Renew() { if (Verified) Interlocked.Exchange(ref renewal, 1); }
+    public bool RollingBack => Busy && cancel;
     public bool RecoveryPending => !Busy && File.Exists(journal);
     internal record Recovery(Guid Id, string App, string Protocol, DateTimeOffset Started);
     internal static Guid ReadId(string text)

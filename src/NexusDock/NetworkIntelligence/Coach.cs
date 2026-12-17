@@ -81,8 +81,10 @@ internal sealed class SessionHistory
     }
 }
 
+internal enum SniState { Disabled, Idle, Monitoring, Detected, Discovery, Analysis, Optimizing, Recommendation, Success, Rollback, Degraded }
+
 internal record Dashboard(Activity Traffic, string Audit, string Events, string LastReport, string Decision,
-    string ApprovalKey, int? Health, double[] Trend, string TrialStatus, AdapterReview Adapter = null);
+    string ApprovalKey, int? Health, double[] Trend, string TrialStatus, AdapterReview Adapter = null, SniState State = SniState.Idle, int Recommendations = 0);
 
 internal sealed class Coach
 {
@@ -118,7 +120,9 @@ internal sealed class Coach
     PathComparison path = new();
     internal PathComparison ProbePath => path;
     internal bool RequireTransfer { get; init; }
-    double? loadedRtt;
+    double? loadedRtt, referenceRtt;
+    bool rolledBack, suggested;
+    string observedPeer;
     readonly UdpDecision.QuietReference quiet = new();
     double? quietVariation;
     BackgroundRate udpLoad;
@@ -175,6 +179,9 @@ internal sealed class Coach
 
     public Dashboard Update(Activity a, NetworkProbe.Sample sample, string audit)
     {
+        bool detected = a.Pid>0 && (a.Pid!=active?.Pid || a.App!=active?.App);
+        bool wasComplete = completed && !detected;
+        rolledBack=suggested=false;
         if (active?.Pid != a.Pid || active?.App != a.App)
         {
             Finish();
@@ -189,7 +196,8 @@ internal sealed class Coach
                 udpOutcome = UdpOutcome.Inconclusive;
                 udpDecision = null;
                 path = new();
-                loadedRtt = null;
+                observedPeer=null;
+                loadedRtt = referenceRtt = null;
                 quiet.Clear();
                 quietVariation = null;
                 udpBefore.Clear();
@@ -242,9 +250,22 @@ internal sealed class Coach
             else decision = "Monitoring only. Auto-Tune is off.";
         }
         var adapter = AdapterReview.Evaluate(audit,a,PriorityProfile.For(a,history).ReviewAtMs,before.Count,udpBefore.Count);
+        string peer=a.Datagram?.Flow ?? (a.Tcp>0 ? a.FlowKey : null);
+        bool discovered=!string.IsNullOrEmpty(peer) && peer!=observedPeer;
+        if (!detected) observedPeer=peer;
+        int recommendations=adapter.Items.Length+(pending!=null || suggested ? 1 : 0);
+        var state=rolledBack ? SniState.Rollback :
+            active!=null && completed && !wasComplete ? SniState.Success :
+            trial?.Busy==true ? SniState.Optimizing :
+            detected ? SniState.Detected :
+            Score(sample)<45 || active!=null && (path.Sustained || udpBefore.Count>=3) ? SniState.Degraded :
+            recommendations>0 ? SniState.Recommendation :
+            discovered || a.Udp>0 && options.TraceUdp && a.Datagram is {Flow:null, Sent:>0} ? SniState.Discovery :
+            active!=null && !attempted && (before.Count is 1 or 2 || udpBefore.Count is 1 or 2 || path.Elevated>0) ? SniState.Analysis :
+            sample!=null || active!=null ? SniState.Monitoring : SniState.Idle;
         return new Dashboard(a, adapter.Details, string.Join("\n", events.Reverse()), lastReport,
             (active == null ? "Waiting for a network application" : decision) + " " + history.Warning,
-            pending, Score(sample), trend.ToArray(), trial?.Message, adapter);
+            pending, Score(sample), trend.ToArray(), trial?.Message, adapter, state, recommendations);
     }
 
     bool Comparable(UdpWindow w) => w?.Flow != null && w.Flow == udpKey && udpLoad.ComparableForTrial(w.Background) &&
@@ -281,9 +302,9 @@ internal sealed class Coach
                 decision = "Waiting for background traffic. No priority requested.";
                 return;
             }
-            if (udpLoad.Kind != TrafficLoad.Light && (!path.Sustained || quietVariation==null))
+            if (udpLoad.Kind != TrafficLoad.Light && (!path.StablePressure || quietVariation==null))
             {
-                decision = "UDP priority withheld. Need a same-flow light baseline and three elevated probe intervals during transfers.";
+                decision = "UDP priority withheld. Need a same-flow light baseline and three stable elevated probe intervals during transfers.";
                 return;
             }
             udpDecision = UdpDecision.Assess(udpBefore, options.Learn ? history.Rows : Array.Empty<SessionResult>(),
@@ -304,7 +325,8 @@ internal sealed class Coach
                     Log(decision, false, true);
                     return;
                 }
-                loadedRtt = path.Sustained ? path.Current : null;
+                loadedRtt = path.LoadedMedian;
+                referenceRtt = path.Reference;
                 running = udpTrial = true;
                 decision = $"Requested UDP DSCP 34 for {a.App}. Background {udpLoad.Kind}. Baseline variation {udpDecision.Baseline:0.#} ms. Required drop {udpDecision.RequiredDrop:0.#} ms.";
                 if (udpLoad.Kind != TrafficLoad.Light && quietVariation.HasValue)
@@ -328,8 +350,8 @@ internal sealed class Coach
                 : "UDP flow, rate or sample quality changed");
             return;
         }
-        if (loadedRtt is double anchor && (!path.Sustained || path.Current is not double current ||
-            Math.Abs(current-anchor) > Math.Max(10,anchor*.25)))
+        if (loadedRtt is double anchor && (!path.StablePressure || path.Current is not double current ||
+            Math.Abs(current-anchor) > Math.Max(5,(anchor-referenceRtt.Value)*.30)))
         {
             udpOutcome=UdpOutcome.Inconclusive;
             Rollback("ICMP delay changed or evidence expired. UDP comparison inconclusive");
@@ -464,7 +486,7 @@ internal sealed class Coach
         if (issues.Add("Elevated TCP RTT")) Log($"TCP {mean:0.#} ms exceeds {threshold:0.#} ms. Consider temporary priority.", true);
         decision = $"Recommend TCP DSCP 34 for {a.App}. " + (predicted.HasValue ?
             $"Local nearest-neighbor estimate {predicted:0.#}% reduction." : "Insufficient trial history for prediction.");
-        if (options.OptimizationMode == Optimization.Silent) return;
+        if (options.OptimizationMode == Optimization.Silent) { suggested=true; return; }
         pending ??= Guid.NewGuid().ToString("N");
         bool approved = options.OptimizationMode == Optimization.Autonomous &&
             string.Equals(options.AuthorizedApp, a.App, StringComparison.OrdinalIgnoreCase);
@@ -487,6 +509,7 @@ internal sealed class Coach
 
     void Rollback(string reason)
     {
+        rolledBack = true;
         trial.Stop();
         running = false;
         decision = reason + ". Rollback requested.";

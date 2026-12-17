@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using NexusDock.Controls;
 using NexusDock.Models;
 using NexusDock.NetworkIntelligence;
@@ -48,8 +47,6 @@ public partial class DockWindow
     Popup _sniPopup;
     SettingsWindow _sniWindow;
     Action _refreshSni;
-    readonly DropShadowEffect _sniGlow = new() { BlurRadius=7, ShadowDepth=0, Opacity=.85 };
-    DropShadowEffect SniGlow(Color color) { _sniGlow.Color=color; return _sniGlow; }
 
     void UpdateSni()
     {
@@ -74,17 +71,20 @@ public partial class DockWindow
         ModSni.ToolTip="Network Intelligence\n"+string.Join("\n",labels);
         var color=S.SniColors ? SniDisplay.StatusColor(report,trial?.Busy==true) : _primary;
         if (ModSni.Foreground is not SolidColorBrush old || old.Color!=color)
-        {
             ModSni.Foreground=new SolidColorBrush(color);
-            if(S.SniAnimate && S.AnimateIcons)
-                SniMark.BeginAnimation(OpacityProperty,new DoubleAnimation(.55,1,TimeSpan.FromMilliseconds(400)));
-        }
-        if (!S.SniLighting || !S.SignalRgbEnabled) SniMark.Effect=null;
+        var state=NetworkSession.Current.Mode==Monitoring.Off ? SniState.Disabled :
+            trial?.RollingBack==true ? SniState.Rollback :
+            report.Dashboard?.State is SniState.Success or SniState.Rollback ? report.Dashboard.State :
+            trial?.Busy==true ? SniState.Optimizing : report.Dashboard?.State ?? SniState.Idle;
+        SniMark.Width=SniMark.Height=Math.Clamp(S.IconSize*.72,24,42);
+        SniMark.Configure(S,state,report.Dashboard?.Recommendations??0,_primary,_accent,SystemParameters.ClientAreaAnimation);
+        if (!S.SignalRgbEnabled || !_srgb.IsStreaming) SniMark.ApplyFrame(null,0);
     }
 
     void ZoomSni(bool over)
     {
-        var zoom = new DoubleAnimation(over && S.AnimateIcons ? 1.13 : 1,TimeSpan.FromMilliseconds(140));
+        bool animate=S.AnimateIcons && SystemParameters.ClientAreaAnimation;
+        var zoom = new DoubleAnimation(over && animate ? 1.13 : 1,TimeSpan.FromMilliseconds(animate ? 140 : 0));
         SniZoom.BeginAnimation(ScaleTransform.ScaleXProperty,zoom);
         SniZoom.BeginAnimation(ScaleTransform.ScaleYProperty,zoom);
     }

@@ -483,6 +483,39 @@ for(int i=0;i<replayRtt.Length;i++)
 }
 Check(fake.Calls==0 && longest==2 && coach.ProbePath.Summary is {Light:10,Loaded:8,Delayed:0},
     "Predecessor WAN replay withholds priority across transient delay");
+var jittery=new PathComparison();
+foreach(var ms in new[]{15,25,35}) jittery.Observe(quietWindow,Probe(ms),1,true);
+for(int i=0;i<3;i++) jittery.Observe(pressureStream.Datagram,Probe(40),2+i,true);
+Check(!jittery.Sustained && jittery.DelayThreshold==30,"noisy reference raises sustained delay threshold");
+var fluctuating=new PathComparison();
+for(int i=0;i<3;i++) fluctuating.Observe(quietWindow,Probe(25),i,true);
+foreach(int ms in new[]{45,92,46}) fluctuating.Observe(pressureStream.Datagram,Probe(ms),10,true);
+Check(fluctuating.Sustained && !fluctuating.StablePressure && fluctuating.LoadedMedian==46,
+    "isolated loaded spike cannot anchor priority");
+foreach(int ms in new[]{47,45}) fluctuating.Observe(pressureStream.Datagram,Probe(ms),15,true);
+Check(fluctuating.StablePressure && fluctuating.LoadedMedian==46,"steady delay establishes median anchor");
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+var emptyApp=new Activity("",0,"","","");
+Check(coach.Update(emptyApp,null,"").State==SniState.Idle && coach.Update(emptyApp,good,"").State==SniState.Monitoring,
+    "idle and monitoring states");
+Check(coach.Update(stream,good,"").State==SniState.Detected &&
+    coach.Update(stream,good,"").State==SniState.Discovery,"detection and observed endpoint states");
+Check(coach.Update(stream,good,"").State==SniState.Optimizing,"optimization state");
+coach.Update(stream,good,"");
+for(int i=0;i<3;i++) view=coach.Update(stream with {Datagram=stream.Datagram with {Variation=10}},good,"");
+Check(view.State==SniState.Success && coach.Update(stream with {Datagram=null},good,"").State==SniState.Rollback,
+    "one-shot improvement and rollback states");
+coach=new Coach(settings with {OptimizationMode=Optimization.Interactive},new FakeTrial(),new SessionHistory(null),null);
+coach.Update(app,good,"");
+coach.Update(app,good,"");
+view=coach.Update(app,good,"");
+Check(view.State==SniState.Recommendation && view.Recommendations==1,"recommendation badge from pending approval");
+Check(coach.Update(app,good with {Received=0}, "").State==SniState.Degraded,"probe health state");
+coach=new Coach(udpOptions,new FakeTrial(),new SessionHistory(null),null);
+coach.Update(stream with {Datagram=quietWindow},good,"");
+coach.Update(stream with {Datagram=quietWindow},good,"");
+Check(coach.Update(stream,good,"").State==SniState.Analysis,"collecting UDP baseline state");
 class FakeTrial : ITrial
 {
     public int Renewals;

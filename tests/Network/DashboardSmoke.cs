@@ -99,6 +99,21 @@ public partial class DockWindow
                 (SniValues.Visibility==Visibility.Visible)!=(display!="Icon"))
                 throw new Exception("Module measure failed");
         }
+        foreach(var size in new[]{32,64})
+        foreach(bool hover in new[]{true,false})
+        {
+            S.IconSize=size;
+            S.AnimateIcons=hover;
+            RefreshIndicator();
+            if(SniMark.Width!=(size==32 ? 24 : 42)) throw new Exception("SNI size");
+            ZoomSni(true);
+            IconSmoke.Pump(210);
+            if(Math.Abs(SniZoom.ScaleX-(hover && SystemParameters.ClientAreaAnimation ? 1.13 : 1))>.01)
+                throw new Exception("SNI hover");
+            ZoomSni(false);
+            IconSmoke.Pump(200);
+            if(Math.Abs(SniZoom.ScaleY-1)>.01) throw new Exception("SNI hover reset");
+        }
         S.Panels.Add(new PanelLayout{IsMain=true,Modules=new(){"tools"}});
         S.HiddenModules.Add(ModuleIds.Sni);
         SettingsStore.NormalizeLayout(S);
@@ -115,7 +130,7 @@ internal static class DashboardSmoke
     [STAThread]
     public static int Main()
     {
-        var app = new App();
+        var app = new FixtureApplication();
         try
         {
             app.InitializeComponent();
@@ -130,6 +145,7 @@ internal static class DashboardSmoke
             live.Verify(640,"live");
             var dock = new DockWindow();
             dock.CheckModule();
+            IconSmoke.Run();
             var standalone=new SettingsWindow(dock,true,true);
             standalone.ShowNetwork(false);
             standalone.ShowNetwork(true);

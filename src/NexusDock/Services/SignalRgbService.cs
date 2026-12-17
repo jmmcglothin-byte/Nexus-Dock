@@ -78,47 +78,52 @@ namespace NexusDock.Services
                 {
                     var res = await _udp.ReceiveAsync(ct);
                     var b = res.Buffer;
-                    // v1: 'N' 'X' 'D' 1 count rgb...   (count 0 = SignalRGB shutting down)
-                    // v2: 'N' 'X' 'D' 2 edge underglow rings glassCols glassRows rgb...
-                    if (b.Length < 5 || b[0] != (byte)'N' || b[1] != (byte)'X' || b[2] != (byte)'D') continue;
-                    int count, header;
-                    if (b[3] >= 2 && b.Length >= 9)
-                    {
-                        header = 9;
-                        count = b[4] + b[5] + b[6] + b[7] * b[8];
-                    }
-                    else { header = 5; count = b[4]; }
-                    if (count == 0 || b[4] == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); continue; }
-                    int proto = header == 9 ? 2 : 1;
-                    if (proto != Protocol || (proto == 2 && (b[7] != GlassCols || b[8] != GlassRows)))
-                        Log.Info(proto == 2 ? $"SignalRGB add-on: 1.2.0 or later, Glass zone {b[7]}x{b[8]}" : "SignalRGB add-on: older version (no Glass zone)");
-                    Protocol = proto;
-                    lock (_gate)
-                    {
-                        if (header == 9)
-                        {
-                            EdgeLeds = b[4];
-                            GlassCols = b[7]; GlassRows = b[8];
-                        }
-                        else
-                        {
-                            if (count > UnderglowLeds + RingLeds) EdgeLeds = count - UnderglowLeds - RingLeds;
-                            GlassCols = GlassRows = 0;
-                        }
-                        for (int i = 0; i < Math.Min(count, MaxLeds); i++)
-                        {
-                            int o = header + i * 3;
-                            if (o + 2 >= b.Length) break;
-                            _frame[i] = Color.FromRgb(b[o], b[o + 1], b[o + 2]);
-                        }
-                    }
-                    _lastFrame = DateTime.Now;
-                    FrameReceived?.Invoke();
+                    AcceptFrame(b);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (ObjectDisposedException) { break; }
                 catch (Exception ex) { Log.Error("SignalRGB receive", ex); await Task.Delay(500); }
             }
+        }
+
+        internal void AcceptFrame(byte[] b)
+        {
+            // v1: 'N' 'X' 'D' 1 count rgb...   (count 0 = SignalRGB shutting down)
+            // v2: 'N' 'X' 'D' 2 edge underglow rings glassCols glassRows rgb...
+            if (b.Length < 5 || b[0] != (byte)'N' || b[1] != (byte)'X' || b[2] != (byte)'D') return;
+            int count, header;
+            if (b[3] >= 2 && b.Length >= 9)
+            {
+                header = 9;
+                count = b[4] + b[5] + b[6] + b[7] * b[8];
+            }
+            else { header = 5; count = b[4]; }
+            if (count == 0 || b[4] == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); return; }
+            int proto = header == 9 ? 2 : 1;
+            if (proto != Protocol || (proto == 2 && (b[7] != GlassCols || b[8] != GlassRows)))
+                Log.Info(proto == 2 ? $"SignalRGB add-on: 1.2.0 or later, Glass zone {b[7]}x{b[8]}" : "SignalRGB add-on: older version (no Glass zone)");
+            Protocol = proto;
+            lock (_gate)
+            {
+                if (header == 9)
+                {
+                    EdgeLeds = b[4];
+                    GlassCols = b[7]; GlassRows = b[8];
+                }
+                else
+                {
+                    if (count > UnderglowLeds + RingLeds) EdgeLeds = count - UnderglowLeds - RingLeds;
+                    GlassCols = GlassRows = 0;
+                }
+                for (int i = 0; i < Math.Min(count, MaxLeds); i++)
+                {
+                    int o = header + i * 3;
+                    if (o + 2 >= b.Length) break;
+                    _frame[i] = Color.FromRgb(b[o], b[o + 1], b[o + 2]);
+                }
+            }
+            _lastFrame = DateTime.Now;
+            FrameReceived?.Invoke();
         }
 
         public void CopyFrameTo(Color[] destination)

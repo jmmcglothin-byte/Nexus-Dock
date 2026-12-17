@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)DashboardSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)IconSmoke.cs" />
   </ItemGroup>
 </Project>

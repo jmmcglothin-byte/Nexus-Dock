@@ -17,6 +17,10 @@ internal sealed record TransferSummary(int Light, int Loaded, int Delayed, doubl
 internal sealed class PathComparison
 {
     readonly Queue<(long Time,double Rtt)> quiet = new();
+    readonly Queue<double> pressure = new();
+    public double? LoadedMedian { get; private set; }
+    public double DelayThreshold { get; private set; }
+    public bool StablePressure { get; private set; }
     int lightCount, transferCount, delayedCount;
     double lightProbe, transferProbe, lightUdp, transferUdp;
     // Session-wide descriptive summary only. Decisions use the same-flow rolling reference.
@@ -35,6 +39,8 @@ internal sealed class PathComparison
 
     public void Observe(UdpWindow w, NetworkProbe.Sample sample, long now, bool untreated)
     {
+        StablePressure=false;
+        LoadedMedian=null;
         Current = null;
         Detail = "";
         if (w?.Flow == null || w.Rate <= 0 || w.Flow != flow || Math.Abs(w.Rate-rate)>rate*.2 ||
@@ -85,11 +91,26 @@ internal sealed class PathComparison
         double delta=Current.Value-Reference.Value;
         if (!load.ComparableForTrial(w.Background)) Elevated=0;
         if (Elevated==0) load=w.Background;
-        if (!light && delta>=Math.Max(10,Reference.Value*.25)) Elevated++;
+        // Avoid treating a noisy reference or a single high transfer sample as a stable comparison.
+        var deviation=sorted.Select(x=>Math.Abs(x-Reference.Value)).OrderBy(x=>x).ToArray();
+        DelayThreshold=Math.Max(Math.Max(10,Reference.Value*.25),3*deviation[deviation.Length/2]);
+        if (!light && delta>=DelayThreshold)
+        {
+            if (Elevated==0) pressure.Clear();
+            Elevated++;
+            pressure.Enqueue(Current.Value);
+            if (pressure.Count>3) pressure.Dequeue();
+            if (pressure.Count==3)
+            {
+                var recent=pressure.OrderBy(x=>x).ToArray();
+                LoadedMedian=recent[1];
+                StablePressure=recent[2]-recent[0]<=Math.Max(8,(recent[1]-Reference.Value)*.5);
+            }
+        }
         else Elevated=0;
         if (untreated && Sustained) delayedCount++;
         Detail=$"ICMP light median {Reference:0.#} ms   Current {Current:0.#} ms   " +
-            (light ? "Light traffic" : Sustained ? "Sustained probe delay during transfers" :
+            (light ? "Light traffic" : Sustained ? (StablePressure ? "Steady probe delay during transfers" : "Transfer delay fluctuating") :
             Elevated>0 ? $"Elevated probe delay {Elevated}/3" : "No sustained probe delay");
     }
 }

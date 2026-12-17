@@ -74,6 +74,7 @@ namespace NexusDock.Views
             InitializeComponent();
             DataContext = VM;
             InitModules();
+            ModSni.IsVisibleChanged += (_,_)=>{ if(ModSni.IsVisible) RefreshIndicator(); };
             ModSni.MouseEnter += (_, _) => ZoomSni(true);
             ModSni.MouseLeave += (_, _) => ZoomSni(false);
             StartUpdateChecks();
@@ -2059,7 +2060,7 @@ namespace NexusDock.Views
             if (streaming) _srgb.CopyFrameTo(_rgbFrame);
             Color[] frame = streaming ? _rgbFrame : null;
             if (S.SniLighting && ModSni.IsVisible)
-                SniMark.Effect = streaming ? SniGlow(frame[0]) : null;
+                SniMark.ApplyFrame(frame,_srgb.EdgeLeds);
             RenderNeon(streaming, frame);
             RenderFrost(streaming, frame);
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults

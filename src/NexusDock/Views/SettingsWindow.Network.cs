@@ -179,11 +179,29 @@ public partial class SettingsWindow
                 });
             }
         });
-        Toggle("Health and activity colors",S.SniColors,v=>{S.SniColors=v;Changed();});
-        Locked(Toggle("Subtle status transitions",S.SniAnimate,v=>{S.SniAnimate=v;Changed();}),
-            !S.AnimateIcons,"Enable icon animations in Appearance.");
-        Locked(Toggle("SignalRGB icon glow",S.SniLighting,v=>{S.SniLighting=v;Changed();}),
+        SubSection("Network icon");
+        bool motion=S.AnimateIcons && SystemParameters.ClientAreaAnimation;
+        Locked(Toggle("Enable animated icon",S.SniAnimate,v=>{S.SniAnimate=v;Changed();Rebuild();}),
+            !motion,"Enable icon animations in Appearance and animation effects in Windows.");
+        Group(!motion || !S.SniAnimate,"Enable animated icons and Windows motion effects first.",()=>
+        {
+            SliderRow("Animation intensity",10,100,S.SniIntensity,v=>$"{v:0}%",v=>{S.SniIntensity=(int)v;Changed();});
+            SliderRow("Animation speed",50,200,S.SniSpeed,v=>$"{v/100:0.00}×",v=>{S.SniSpeed=(int)v;Changed();});
+            Toggle("Intelligent state animations",S.SniIntelligent,v=>{S.SniIntelligent=v;Changed();});
+        });
+        Toggle("Recommendation badge",S.SniBadge,v=>{S.SniBadge=v;Changed();});
+        Toggle("Network health feedback",S.SniColors,v=>{S.SniColors=v;Changed();},
+            "Show a warning pattern for low probe health or sustained degradation. Probe health measures the configured ICMP target.");
+        Locked(Toggle("Synchronize with SignalRGB",S.SniLighting,v=>{S.SniLighting=v;Changed();Rebuild();}),
             !S.SignalRgbEnabled,"Enable SignalRGB in Lighting first.");
+        bool sync=S.SignalRgbEnabled && S.SniLighting;
+        Group(sync,"SignalRGB supplies the colors. Disconnection restores the dock theme.",()=>
+        {
+            Toggle("Custom illumination",S.SniCustomColor,v=>{S.SniCustomColor=v;Changed();Rebuild();});
+            var color=ColorRow("Illumination color",()=>string.IsNullOrEmpty(S.SniIllumination)?S.PrimaryColor:S.SniIllumination,
+                v=>{S.SniIllumination=v;Changed();});
+            if(!sync) Locked(color,!S.SniCustomColor,"Enable custom illumination to override the dock theme.");
+        });
     }
 
     void PageNetwork(Func<Report> read = null, RunningApplication[] preview = null, Action<Options> applyPreview = null)
@@ -382,7 +400,7 @@ public partial class SettingsWindow
         Toggle("Analyze app UDP events", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
             "Uses Windows event tracing when permitted. Counts datagrams and shows the latest peer in memory. No packet contents or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
-            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three ICMP intervals at least 10 ms and 25% above it. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
+            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three steady ICMP intervals above it by at least 10 ms, 25% and three median absolute deviations. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
             "Top left of the primary screen for windowed and borderless apps.");
         if (advancedNetwork)
