@@ -69,21 +69,21 @@
             <StackPanel x:Name="ModGauges" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Border x:Name="CpuGauge" Tag="cpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Cpu.Detail}">
                     <StackPanel>
-                        <c:RingGauge Width="36" Height="36" Value="{Binding Cpu.Value}" Text="{Binding Cpu.Text}"
+                        <c:RingGauge Width="40" Height="40" Value="{Binding Cpu.Value}" Text="{Binding Cpu.Text}"
                                      RingBrush="{Binding Cpu.Brush}" IsAlert="{Binding Cpu.IsAlert}" />
                         <TextBlock Text="CPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
                     </StackPanel>
                 </Border>
                 <Border x:Name="GpuGauge" Tag="gpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Gpu.Detail}">
                     <StackPanel>
-                        <c:RingGauge Width="36" Height="36" Value="{Binding Gpu.Value}" Text="{Binding Gpu.Text}"
+                        <c:RingGauge Width="40" Height="40" Value="{Binding Gpu.Value}" Text="{Binding Gpu.Text}"
                                      RingBrush="{Binding Gpu.Brush}" IsAlert="{Binding Gpu.IsAlert}" />
                         <TextBlock Text="GPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
                     </StackPanel>
                 </Border>
                 <Border x:Name="RamGauge" Tag="ram" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Ram.Detail}">
                     <StackPanel>
-                        <c:RingGauge Width="36" Height="36" Value="{Binding Ram.Value}" Text="{Binding Ram.Text}"
+                        <c:RingGauge Width="40" Height="40" Value="{Binding Ram.Value}" Text="{Binding Ram.Text}"
                                      RingBrush="{Binding Ram.Brush}" IsAlert="{Binding Ram.IsAlert}" />
                         <TextBlock Text="RAM" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
                     </StackPanel>

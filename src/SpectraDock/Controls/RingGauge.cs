@@ -46,7 +46,8 @@ namespace SpectraDock.Controls
 
         private static Brush Freeze(Brush b) { b.Freeze(); return b; }
 
-        protected override Size MeasureOverride(Size availableSize) => new Size(36, 36);
+        // Matches the Network Intelligence gauge.
+        protected override Size MeasureOverride(Size availableSize) => new Size(40, 40);
 
         protected override void OnRender(DrawingContext dc)
         {
