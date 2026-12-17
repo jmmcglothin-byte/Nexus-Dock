@@ -1,0 +1,54 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using NexusDock.NetworkIntelligence;
+
+// Controlled application queue. No system QoS or external traffic. Competing work is simulated.
+internal static class QueueComparison
+{
+    public static async Task Run()
+    {
+        using var server=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
+        using var client=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
+        client.Connect((IPEndPoint)server.Client.LocalEndPoint);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token=timeout.Token;
+        var policy=new FakeTrial();
+        var coach=new Coach(new Options(Monitoring.Auto,OptimizationMode:Optimization.Autonomous,
+            AuthorizedApp:"queue.exe",TraceUdp:true,AutoUdp:true,Continuous:true),policy,new SessionHistory(null),null);
+        var samples=new List<double>();
+        for(int phase=0;phase<8;phase++)
+        {
+            bool backlog=phase<7;
+            bool priority=policy.Verified;
+            var times=new List<double>();
+            var clock=Stopwatch.StartNew();
+            var payload=new byte[32];
+            for(int i=0;i<36;i++)
+            {
+                int delay=i*50-(int)clock.ElapsedMilliseconds;
+                if(delay>0) await Task.Delay(delay,token);
+                payload[0]=(byte)i;
+                await client.SendAsync(payload,payload.Length);
+                var request=await server.ReceiveAsync(token);
+                // Every second packet queues behind a burst unless the scheduler serves it first.
+                if(backlog && !priority && i%2==1) await Task.Delay(22,token);
+                await server.SendAsync(request.Buffer,request.Buffer.Length,request.RemoteEndPoint);
+                var reply=await client.ReceiveAsync(token);
+                times.Add(clock.Elapsed.TotalMilliseconds);
+                if(reply.Buffer[0]!=i) throw new IOException("Unexpected echo");
+            }
+            double variation=Enumerable.Range(2,times.Count-2).Average(i=>Math.Abs(times[i]-2*times[i-1]+times[i-2]));
+            samples.Add(variation);
+            var w=new UdpWindow("","loopback",variation,35000/(times.Last()-times.First()),
+                36,36,new BackgroundRate(backlog ? 500 : 0,0));
+            var view=coach.Update(new NexusDock.NetworkIntelligence.Activity("queue.exe",Environment.ProcessId,
+                "UDP","","",Udp:1,Datagram:w),null,"");
+            Console.WriteLine($"Loopback {phase+1} arrival variation {variation:F2} ms. {view.Decision}");
+        }
+        coach.Finish();
+        if(policy.Calls!=1 || policy.Renewals!=1 || policy.Stops!=1 || policy.Busy)
+            throw new Exception("Queue comparison inconclusive");
+        Console.WriteLine($"288 UDP echoes. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Renewal then rollback verified.");
+    }
+}

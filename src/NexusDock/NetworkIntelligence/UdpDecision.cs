@@ -10,19 +10,20 @@ internal enum UdpOutcome { Inconclusive, LowerVariation, Insufficient }
 internal record UdpDecision(double Baseline, double RequiredDrop, string Hold)
 {
     public static UdpDecision Assess(IEnumerable<double> observations, IEnumerable<SessionResult> history,
-        string app, double rate, DateTimeOffset now)
+        string app, double rate, DateTimeOffset now, TrafficLoad load = TrafficLoad.Light)
     {
         var values = observations.ToArray();
         double mean = values.Average();
         double span = values.Max() - values.Min();
-        double required = Math.Max(mean * .10, span);
+        // Require stronger evidence when other transfers could explain the change.
+        double required = Math.Max(mean * (load == TrafficLoad.Light ? .10 : .15), span);
         if (span > mean * .25)
             return new(mean, required, "UDP baseline unstable. Waiting for consistent arrival timing.");
 
         // Avoid retrying a recently ineffective experiment at similar pacing and severity.
         var matches = history.Where(x => string.Equals(x.App,app,StringComparison.OrdinalIgnoreCase) &&
             x.UdpOutcome is UdpOutcome.LowerVariation or UdpOutcome.Insufficient &&
-            x.UdpIntervals >= 3 && x.UdpDuring.HasValue && x.UdpRate > 0 &&
+            x.UdpLoad == load && x.UdpIntervals >= 3 && x.UdpDuring.HasValue && x.UdpRate > 0 &&
             Math.Abs(x.UdpRate - rate) <= rate * .20 && x.UdpBaseline is double baseline &&
             Math.Abs(baseline - mean) <= mean * .20 && x.Started <= now && x.Started > now.AddHours(-24))
             .OrderByDescending(x => x.Started).Take(3).ToArray();

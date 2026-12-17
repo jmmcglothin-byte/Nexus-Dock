@@ -24,12 +24,12 @@ internal record PriorityProfile(string Executable, string Protocol, double Revie
 internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
     string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null,
     double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0,
-    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive)
+    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive, TrafficLoad UdpLoad = TrafficLoad.Unknown)
 {
     public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
     public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
         $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
-        (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)   {UdpOutcome}\n" : "") +
+        (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)   {UdpOutcome}   Background {UdpLoad}\n" : "") +
         $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
 }
 
@@ -113,6 +113,7 @@ internal sealed class Coach
     UdpDecision udpDecision;
     UdpOutcome udpOutcome;
     string udpKey;
+    BackgroundRate udpLoad;
     double udpRate, udpTotal;
     int udpIntervals;
     readonly Queue<double> udpBefore = new();
@@ -154,7 +155,7 @@ internal sealed class Coach
             actions.Count == 0 ? "No adjustments" : string.Join(" / ", actions), competition, active.Profile,
             trialCount, batches == 0 ? null : sum / batches,
             udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals,
-            udpTrial ? udpRate : 0, udpOutcome);
+            udpTrial ? udpRate : 0, udpOutcome, udpTrial ? udpLoad.Kind : TrafficLoad.Unknown);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -229,7 +230,7 @@ internal sealed class Coach
             pending, Score(sample), trend.ToArray(), trial?.Message, adapter);
     }
 
-    bool Comparable(UdpWindow w) => w?.Flow != null && w.Flow == udpKey &&
+    bool Comparable(UdpWindow w) => w?.Flow != null && w.Flow == udpKey && udpLoad.Matches(w.Background) &&
         w.Rate > 0 && Math.Abs(w.Rate - udpRate) <= udpRate * .25;
 
     void ObserveUdp(Activity a)
@@ -238,6 +239,7 @@ internal sealed class Coach
         if (!Comparable(w) || trial?.Busy == true || a.Udp == 0 || w.Variation < 12)
         {
             udpBefore.Clear();
+            udpLoad = w?.Background ?? default;
             udpKey = w?.Flow;
             udpRate = w?.Rate ?? 0;
         }
@@ -257,7 +259,7 @@ internal sealed class Coach
             decision = $"UDP arrival variation baseline {udpBefore.Count}/3 elevated intervals";
             if (udpBefore.Count < 3 || trial == null || trial.Busy) return;
             udpDecision = UdpDecision.Assess(udpBefore, options.Learn ? history.Rows : Array.Empty<SessionResult>(),
-                a.App, udpRate, DateTimeOffset.UtcNow);
+                a.App, udpRate, DateTimeOffset.UtcNow, udpLoad.Kind);
             if (udpDecision.Hold != null)
             {
                 decision = udpDecision.Hold;
@@ -275,7 +277,7 @@ internal sealed class Coach
                     return;
                 }
                 running = udpTrial = true;
-                decision = $"Requested UDP DSCP 34 for {a.App}. Baseline variation {udpDecision.Baseline:0.#} ms. Required drop {udpDecision.RequiredDrop:0.#} ms.";
+                decision = $"Requested UDP DSCP 34 for {a.App}. Background {udpLoad.Kind}. Baseline variation {udpDecision.Baseline:0.#} ms. Required drop {udpDecision.RequiredDrop:0.#} ms.";
                 Log(decision, false, true);
             }
             return;
@@ -290,7 +292,9 @@ internal sealed class Coach
         if (a.Udp == 0 || !Comparable(a.Datagram))
         {
             udpOutcome = UdpOutcome.Inconclusive;
-            Rollback("UDP flow, rate or sample quality changed");
+            Rollback(a.Datagram?.Flow != null && !udpLoad.Matches(a.Datagram.Background)
+                ? "Background traffic changed. UDP comparison inconclusive"
+                : "UDP flow, rate or sample quality changed");
             return;
         }
         if (!trial.Verified)

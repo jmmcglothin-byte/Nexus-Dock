@@ -349,7 +349,9 @@ public partial class SettingsWindow
                 $"RTT trend   {points.Min():0.#} to {points.Max():0.#} ms" : "");
             advice.Text = report.Advice;
             traffic.Text = a == null ? "" : $"Application TCP RTT   {SessionResult.Ms(a.Rtt)}   {a.Details}\n" +
-                (a.Competition == "" ? "No measured contention signal" : "Possible competing traffic   " + a.Competition);
+                (a.Competition != "" ? "Possible competing traffic   " + a.Competition :
+                    a.Datagram?.Background.Kind is TrafficLoad.Upload or TrafficLoad.Download or TrafficLoad.Both ?
+                    "Concurrent transfers detected. Link saturation unknown." : "No measured contention signal");
             events.Text = panel?.Events ?? "Waiting for measurements";
             reportText.Text = panel?.LastReport ?? NetworkSession.LastReport ?? "Sessions end when the selected app changes or its sockets close.";
             if (audit != null) audit.Text = "Windows configuration audit\n" + panel?.Audit;
@@ -380,7 +382,7 @@ public partial class SettingsWindow
         Toggle("Analyze app UDP events", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
             "Uses Windows event tracing when permitted. Counts datagrams and shows the latest peer in memory. No packet contents or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
-            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% and the baseline range. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
+            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. A change in background load ends the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
             "Top left of the primary screen for windowed and borderless apps.");
         if (advancedNetwork)

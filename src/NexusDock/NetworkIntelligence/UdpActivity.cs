@@ -10,8 +10,22 @@ using Microsoft.Diagnostics.Tracing.Session;
 
 namespace NexusDock.NetworkIntelligence;
 
+// Background byte rates are host-wide contention signals, not link capacity or queue depth.
+internal enum TrafficLoad { Unknown, Light, Upload, Download, Both }
+internal readonly record struct BackgroundRate(double Up, double Down)
+{
+    public TrafficLoad Kind => (Up >= 125, Down >= 125) switch
+    {
+        (true,true) => TrafficLoad.Both, (true,false) => TrafficLoad.Upload,
+        (false,true) => TrafficLoad.Download, _ => TrafficLoad.Light
+    };
+    public bool Matches(BackgroundRate other) => Kind == other.Kind &&
+        Similar(Up,other.Up) && Similar(Down,other.Down);
+    static bool Similar(double a, double b) => Math.Max(a,b) < 125 || Math.Max(a,b) <= 2*Math.Min(a,b);
+}
+
 // Count metadata for one selected PID. No payload collection, packet injection or endpoint persistence.
-internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0);
+internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0, BackgroundRate Background = default);
 
 internal sealed class UdpActivity : IDisposable
 {
@@ -21,6 +35,7 @@ internal sealed class UdpActivity : IDisposable
     volatile string status = "Per-app UDP tracing off";
     int pid, sent, received;
     long bytes, lastTime, lastOut, lastIn;
+    long backgroundOut, backgroundIn, since = Environment.TickCount64;
     string peer;
     readonly Dictionary<string, Timing> flows = new();
     sealed class Timing
@@ -56,11 +71,21 @@ internal sealed class UdpActivity : IDisposable
             trace.StopOnDispose = true;
             trace.EnableProvider(Provider, TraceEventLevel.Verbose, 0x30);
             var source = trace.Source;
+            var buffer = new byte[128];
             source.Dynamic.All += e =>
             {
-                if (e.ProviderGuid != Provider || e.Version != 0 || (int)e.ID is not (42 or 43 or 58 or 59)) return;
-                if (e.EventDataLength is >= 20 and <= 128) Record((int)e.ID, e.EventData(), e.TimeStampRelativeMSec,
-                        (DateTime.UtcNow - e.TimeStamp.ToUniversalTime()).TotalMilliseconds);
+                if (e.ProviderGuid != Provider || e.Version != 0 || (int)e.ID is not (10 or 11 or 26 or 27 or 42 or 43 or 58 or 59)) return;
+                if (e.EventDataLength is < 20 or > 128 || System.Threading.Volatile.Read(ref pid) <= 0) return;
+                e.EventData(buffer,0,0,8);
+                int owner = BinaryPrimitives.ReadInt32LittleEndian(buffer);
+                if (owner != pid || (int)e.ID < 42)
+                {
+                    Background((int)e.ID, owner, BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(4)));
+                    return;
+                }
+                e.EventData(buffer,0,0,e.EventDataLength);
+                Record((int)e.ID, buffer.AsSpan(0,e.EventDataLength), e.TimeStampRelativeMSec,
+                    (DateTime.UtcNow - e.TimeStamp.ToUniversalTime()).TotalMilliseconds);
             };
             status = "UDP trace active";
             _ = Task.Factory.StartNew(() =>
@@ -87,7 +112,24 @@ internal sealed class UdpActivity : IDisposable
         }
     }
 
-    void Reset() { sent = received = 0; bytes = 0; peer = null; flows.Clear(); }
+    internal void Background(int id, int owner, uint size)
+    {
+        lock (gate)
+        {
+            if (pid <= 0 || owner == pid) return;
+            if (id is 10 or 26 or 42 or 58) backgroundOut += size;
+            else if (id is 11 or 27 or 43 or 59) backgroundIn += size;
+        }
+    }
+
+    void Reset()
+    {
+        sent = received = 0;
+        bytes = backgroundOut = backgroundIn = 0;
+        since = Environment.TickCount64;
+        peer = null;
+        flows.Clear();
+    }
 
     internal void Record(int id, ReadOnlySpan<byte> data, double time = 0, double age = 0)
     {
@@ -126,7 +168,9 @@ internal sealed class UdpActivity : IDisposable
     {
         lock (gate)
         {
-            if (peer == null) return new(status);
+            if (peer == null) { Reset(); return new(status); }
+            double elapsed = Math.Max(1, Environment.TickCount64 - since);
+            var load = new BackgroundRate(backgroundOut / elapsed, backgroundIn / elapsed);
             var value = $"App UDP   {sent} sent   {received} received   {bytes} B   Latest peer {peer}";
             var top = flows.OrderByDescending(x => x.Value.Receives).FirstOrDefault();
             var t = top.Value;
@@ -141,7 +185,8 @@ internal sealed class UdpActivity : IDisposable
             }
             int sentCount = sent, receivedCount = received;
             Reset();
-            return result with { Sent = sentCount, Received = receivedCount };
+            return result with { Sent = sentCount, Received = receivedCount, Background = load,
+                Detail = result.Detail + $"\nOther processes TCP/UDP   {load.Up:0} kB/s up   {load.Down:0} kB/s down" };
         }
     }
 

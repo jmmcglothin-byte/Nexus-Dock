@@ -13,7 +13,7 @@
     <RootNamespace>NexusDock</RootNamespace>
     <ApplicationIcon>Assets\NexusDock.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>5.0.0-alpha.8</Version>
+    <Version>5.0.0-alpha.9</Version>
     <Product>SpectraDock</Product>
     <AssemblyTitle>SpectraDock</AssemblyTitle>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

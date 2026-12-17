@@ -1,6 +1,12 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.SequenceEqual(new[]{"--udp-queue"})) { await QueueComparison.Run(); return; }
+if (args.SequenceEqual(new[]{"--practice-qos","--elevate"}))
+{
+    Environment.ExitCode = await PracticeTrial.Run();
+    return;
+}
 if (args.FirstOrDefault() == "--udp-comparison")
 {
     Environment.ExitCode = await UdpComparison.Run(args[1],args.Contains("--elevate"));
@@ -306,7 +312,7 @@ foreach(var (rate,variation) in new[]{(13.1,18.2),(14.1,18.8),(14.4,18.3),(34.7,
 Check(fake.Calls==1 && fake.Stops==1 && fake.Renewals==0,"Predecessor pacing transition cannot validate priority");
 var now = DateTimeOffset.UtcNow;
 var observation = sessions.Rows.First() with { App=stream.App, Started=now.AddHours(-1), UdpBaseline=16,
-    UdpRate=40, UdpDuring=16, UdpIntervals=3, UdpOutcome=UdpOutcome.Insufficient };
+    UdpRate=40, UdpLoad=TrafficLoad.Light, UdpDuring=16, UdpIntervals=3, UdpOutcome=UdpOutcome.Insufficient };
 var stable = new double[]{16,16,16};
 var rule = UdpDecision.Assess(stable,Array.Empty<SessionResult>(),stream.App,40,now);
 Check(!rule.Improved(new(){4,16,16}) && rule.Improved(new(){14,14,15}),"one fast window cannot justify renewal");
@@ -341,6 +347,39 @@ try
     }
 }
 finally {File.Delete(udpFile);}
+var upload=new BackgroundRate(500,15);
+Check(upload.Kind==TrafficLoad.Upload && upload.Matches(new(700,20)) && !upload.Matches(new(1500,20)) &&
+    !upload.Matches(new(10,500)) && !upload.Matches(new(500,500)), "direction and magnitude guard");
+using(var counters=new UdpActivity(false))
+{
+    counters.Select(42);
+    counters.Background(10,42,1000000);
+    counters.Background(59,43,1000000);
+    counters.Record(42,new byte[]{42,0,0,0,64,0,0,0,192,0,2,1,127,0,0,1,1,187,2,0});
+    Check(counters.ReadWindow().Background is {Up:0,Down:>0} && counters.ReadWindow().Background==default,
+        "other PID traffic only and background reset");
+}
+var loadedRule=UdpDecision.Assess(stable,new[]{observation,observation,observation},stream.App,40,now,TrafficLoad.Upload);
+Check(loadedRule.Hold==null && !loadedRule.Improved(new(){14,14,14}) && loadedRule.Improved(new(){13,13,13}),
+    "light history isolated and stronger improvement required under load");
+foreach(var shift in new[]{new BackgroundRate(0,0),new BackgroundRate(1200,0),new BackgroundRate(10,500)})
+{
+    fake=new FakeTrial();
+    var records=new SessionHistory(null);
+    coach=new Coach(udpOptions,fake,records,null);
+    var busyStream=stream with {Datagram=stream.Datagram with {Background=upload}};
+    for(int i=0;i<7;i++) coach.Update(i<4?busyStream:busyStream with {Datagram=busyStream.Datagram with {Variation=12}},null,inventory);
+    Check(fake.Renewals==1,"consistent improvement with competing uploads renews");
+    coach.Update(stream with {Datagram=stream.Datagram with {Background=shift,Variation=5}},null,inventory);
+    coach.Finish();
+    Check(fake.Stops==1 && records.Rows.Single() is {UdpLoad:TrafficLoad.Upload,UdpOutcome:UdpOutcome.Inconclusive},
+        "changed traffic invalidates UDP outcome and triggers rollback");
+}
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+foreach(double variation in new[]{7.76,4.47,5.52,5.53,5.96,6.5,9.74})
+    coach.Update(stream with {Datagram=stream.Datagram with {Variation=variation}},null,inventory);
+Check(fake.Calls==0,"observed practice timing alone would not trigger automatic QoS");
 class FakeTrial : ITrial
 {
     public int Renewals;
