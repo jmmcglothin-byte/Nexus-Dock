@@ -71,6 +71,7 @@ namespace NexusDock.Views
             {
                 if (_rules != RuleState() && !IsKeyboardFocusWithinEditor() && Mouse.LeftButton == MouseButtonState.Released) Rebuild();
                 RefreshStatus();
+                if (_page == "Network") _refreshNetwork?.Invoke();
             };
             Build();
             _statusTimer.Start();
@@ -126,6 +127,7 @@ namespace NexusDock.Views
             ("Game", "Game mode", "\uE7FC"),
             ("#", "System", ""),
             ("PcCare", "PC care", "\uE90F"),
+            ("Network", "Network intelligence", "\uE968"),
             ("General", "General & backup", "\uE713")
         };
         private string _page = "Layout";
@@ -178,6 +180,7 @@ namespace NexusDock.Views
                 case "Tools": PageTools(); break;
                 case "Game": PageGame(); break;
                 case "PcCare": PagePcCare(); break;
+                case "Network": PageNetwork(); break;
                 default: PageGeneral(); break;
             }
         }
@@ -653,6 +656,7 @@ namespace NexusDock.Views
                 SubSection("Shortcuts");
                 Tool("File Explorer", S.ShowExplorer, v => S.ShowExplorer = v);
                 Tool("PC care", S.ShowPcCare, v => S.ShowPcCare = v);
+                Tool("Network Intelligence", S.ShowNetworkIntelligence, v => S.ShowNetworkIntelligence = v);
                 Tool("All apps", S.ShowAllApps, v => S.ShowAllApps = v);
                 Tool("Audio output switcher", S.ShowAudio, v => S.ShowAudio = v);
                 Tool("Switch horizontal / vertical", S.ShowRotate, v => S.ShowRotate = v);

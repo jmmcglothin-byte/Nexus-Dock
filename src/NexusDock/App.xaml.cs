@@ -16,6 +16,11 @@ namespace NexusDock
         protected override void OnStartup(StartupEventArgs e)
         {
             // Helper modes (run elevated, no UI).
+            if (e.Args.Length > 0 && e.Args[0] == "--network-helper")
+            {
+                Environment.Exit(NetworkIntelligence.NetworkHelper.Serve(e.Args));
+                return;
+            }
             if (e.Args.Contains("--sensors", StringComparer.OrdinalIgnoreCase))
             {
                 Environment.Exit(RunSensorHelper());
@@ -91,6 +96,7 @@ namespace NexusDock
             var settings = SettingsStore.Load();
             _dock = new DockWindow(settings);
             _dock.Show();
+            Views.NetworkSession.Start(_dock);
             if (firstUse)
             {
                 _dock.SaveSettings();
@@ -112,6 +118,7 @@ namespace NexusDock
 
         protected override void OnExit(ExitEventArgs e)
         {
+            Views.NetworkSession.Stop(true);
             _dock?.Cleanup();
             try { _instance?.ReleaseMutex(); } catch { }
             base.OnExit(e);

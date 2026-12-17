@@ -381,6 +381,7 @@ namespace NexusDock.Views
             CmdButton.Visibility = Vis(S.ShowCmd);
             PowerShellButton.Visibility = Vis(S.ShowPowerShell);
             PcCareButton.Visibility = Vis(S.ShowPcCare);
+            NetworkIntelligenceButton.Visibility = Vis(S.ShowNetworkIntelligence);
             AllAppsButton.Visibility = Vis(S.ShowAllApps);
             RotateButton.Visibility = Vis(S.ShowRotate);
             SettingsButton.Visibility = Visibility.Visible; // always there, so settings can't get lost
@@ -1747,6 +1748,8 @@ namespace NexusDock.Views
             popup.Child = PopupChrome(stack);
             popup.IsOpen = true;
         }
+
+        private void NetworkIntelligence_Click(object sender, RoutedEventArgs e) => OpenSettings("Network");
 
         private void PcCare_Click(object sender, RoutedEventArgs e)
         {

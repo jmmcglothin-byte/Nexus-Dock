@@ -1,0 +1,212 @@
+using NexusDock.NetworkIntelligence;
+
+if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.Contains("--field-test")) { await FieldTest.Run(args.Last(), args.Contains("--elevate")); return; }
+if (args.Contains("--benchmark")) { await HelperBenchmark.Run(args.Contains("--elevate")); return; }
+if (args.Contains("--live-qos")) { await LiveQos.Run(); return; }
+if (args.Contains("--live-policy")) { await LiveQos.ValidatePolicy(); return; }
+void Check(bool pass, string name)
+{
+    if (!pass) throw new Exception(name);
+    Console.WriteLine("PASS " + name);
+}
+var auto = new Options(Monitoring.Auto, "127.0.0.1", "game.exe");
+Check(!new Options().Active("game.exe") && !auto.Active("") && auto.Active("GAME.exe") && !auto.Active("other.exe"), "mode matching");
+Check(!new Options(Target:"bad").Valid && !new Options(Target:"255.255.255.255").Valid, "invalid targets");
+Check(new NetworkProbe.Sample(default, "", 5, 3, 0, null).ProbeLossPercent == 40, "loss");
+using var engine = new MonitorEngine(auto, () => "game.exe");
+using var broken = new MonitorEngine(auto, () => throw new Exception("test"));
+for (int i = 0; i < 90 && engine.Latest.Sample == null; i++) await Task.Delay(100);
+Check(broken.Latest.Status.Contains("test"), "worker fault isolation");
+Check(engine.Latest.Sample is { Received:5, MeanRttMs: >=0, MeanRttVariationMs: >=0 }, "live loopback RTT and jitter " + engine.Latest.Status);
+var advisor = new LocalAdvisor(null);
+var good = new NetworkProbe.Sample(default, "localhost", 5, 5, 10, 1);
+for (int i = 0; i < 5; i++) advisor.Evaluate("a", good, true);
+Check(advisor.Evaluate("a", good with { MeanRttMs = 50 }, true).Contains("above"), "adaptive baseline");
+Check(advisor.Evaluate("b", good, true).Contains("1/5"), "per app isolation");
+Check(!new FreeTier().Allows(Capability.CloudAdvice), "cloud default denied");
+var recent = good with { Timestamp = DateTimeOffset.UtcNow };
+Check(PolicyTrial.Eligible("game.exe", "UDP", recent) && PolicyTrial.Eligible("game.exe", "TCP", recent), "trial protocols");
+Check(!PolicyTrial.Eligible("*.exe", "TCP", recent) && !PolicyTrial.Eligible("game.exe", "All", recent)
+    && !PolicyTrial.Eligible("game.exe", "UDP", good) && !PolicyTrial.Eligible("game.exe", "UDP", recent with { Received = 4 }), "trial guardrails");
+Check(WanComparison.Summarize(new WanComparison.Result[] { new("A",2,5), new("B",3,30) }).Contains("Prefer B"), "WAN reliability before latency");
+Check(WanComparison.Summarize(new WanComparison.Result[] { new("A",3,25), new("B",3,27) }).Contains("Similar"), "WAN near tie");
+Check(WanComparison.Summarize(Array.Empty<WanComparison.Result>()).Contains("required"), "missing adapters");
+using var cancelled = new CancellationTokenSource();
+cancelled.Cancel();
+try { await NetworkProbe.MeasureAsync("127.0.0.1", 2, cancelled.Token); throw new Exception("probe ignored cancellation"); }
+catch (OperationCanceledException) { Console.WriteLine("PASS cancelled probe"); }
+string history = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+try
+{
+    var local = new LocalAdvisor(history);
+    for (int i = 0; i < 5; i++) local.Evaluate("example.exe", good, true);
+    Check(new LocalAdvisor(history).Evaluate("example.exe", good with { MeanRttMs = 70 }, true).Contains("above"), "saved learning");
+    File.WriteAllText(history, "{");
+    Check(new LocalAdvisor(history).StorageWarning != null, "corrupt history fallback");
+}
+finally { File.Delete(history); }
+Check(System.Text.Json.JsonSerializer.Deserialize<Options>(System.Text.Json.JsonSerializer.Serialize(auto)) == auto, "settings round trip");
+var detector = new WindowsActivity();
+var names = new Dictionary<int,string> { [10]="play.exe", [11]="sync.exe" };
+var flows = new[] {new Flow(10,"local","peer",10,400),new Flow(10,"port",null),new Flow(11,"second","other",3,33,100)};
+var first = detector.Select(flows,names,"play.exe","sync.exe",1000);
+Check(first.Pid==10 && first.Tcp==1 && first.Udp==1 && first.Rtt==null, "background PID and protocol profile");
+flows[0] = flows[0] with { Count=12, Sum=500 };
+flows[2] = flows[2] with { Bytes=500100 };
+var second = detector.Select(flows,names,"","",3000);
+Check(second.Rtt==50 && second.Competition.Contains("sync.exe"), "fresh TCP RTT and competing bytes");
+Check(detector.Select(flows,names,"","",5000).Rtt==null, "stale RTT excluded");
+using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0))
+using (var client = new System.Net.Sockets.TcpClient())
+using (var udp = new System.Net.Sockets.UdpClient(0))
+{
+    listener.Start();
+    await client.ConnectAsync((System.Net.IPEndPoint)listener.LocalEndpoint);
+    using var peer = await listener.AcceptTcpClientAsync();
+    Check(WindowsActivity.Read(true,false).Any(f => f.Pid==Environment.ProcessId && f.Remote==listener.LocalEndpoint.ToString()),"live TCP owner and peer");
+    Check(WindowsActivity.Read(false,false).Any(f => f.Pid==Environment.ProcessId && f.Local==udp.Client.LocalEndPoint.ToString()),"live UDP owner and binding");
+}
+Check(WindowsActivity.Audit().Contains("RTO"), "Windows TCP audit");
+var app = new Activity("play.exe", 7, "TCP", "", "", "same", 100, 1);
+var notifications = new List<string>();
+var fake = new FakeTrial();
+var sessions = new SessionHistory(null);
+var settings = new Options(Monitoring.Auto, OptimizationMode:Optimization.Autonomous, AuthorizedApp:"play.exe");
+var coach = new Coach(settings, fake, sessions, notifications.Add);
+for(int i=0;i<3;i++) coach.Update(app, good,"");
+Check(fake.Busy && fake.Calls==1, "authorized automatic TCP trial");
+coach.Update(app,good,"");
+coach.Update(app with { Rtt=135 }, good,"");
+Check(!fake.Busy && fake.Stops==1 && notifications.Any(x=>x.Contains("Rollback")), "regression rollback and notification");
+coach.Finish();
+Check(sessions.Rows.Single().Actions.Contains("Rollback") && sessions.Rows[0].Baseline==100, "post-session report");
+fake = new FakeTrial();
+coach = new Coach(settings with {OptimizationMode=Optimization.Interactive}, fake,sessions,null);
+Dashboard view=null;
+for(int i=0;i<4;i++) view=coach.Update(app,good,"");
+Check(!fake.Busy && view.ApprovalKey!=null,"interactive requires consent");
+coach.Approval="stale";
+view=coach.Update(app,good,"");
+Check(!fake.Busy,"stale consent rejected");
+coach.Approval=view.ApprovalKey;
+coach.Update(app,good,"");
+Check(fake.Busy,"interactive approval accepted");
+coach.Update(app,good,"");
+for(int i=0;i<3;i++) view=coach.Update(app with {Rtt=75},good,"");
+Check(fake.Busy && view.Events.Contains("Observed improvement"),"same-flow improvement measured");
+coach.Update(app with {FlowKey="different"}, good,"");
+Check(!fake.Busy,"changed flow stops trial");
+coach.Finish();
+Check(sessions.Rows.Last().During==75,"validated measurement saved");
+foreach(var mode in Enum.GetValues<Optimization>())
+{
+    fake=new FakeTrial();
+    notifications.Clear();
+    coach=new Coach(settings with {OptimizationMode=mode,AuthorizedApp="other.exe"},fake,sessions,notifications.Add);
+    for(int i=0;i<4;i++) coach.Update(app,good,"");
+    Check(!fake.Busy && (mode!=Optimization.Silent || notifications.Count==0),mode+" respects scope");
+}
+fake=new FakeTrial();
+coach=new Coach(settings,fake,sessions,null);
+for(int i=0;i<4;i++) coach.Update(app with {Rtt=null},good with {MeanRttMs=500},"");
+Check(!fake.Busy,"ICMP cannot authorize TCP change");
+Check(Coach.Score(good)==97 && Coach.Score(good with {Received=0})==0 && Coach.Score(null)==null,"transparent score");
+var file=Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")+".json");
+try
+{
+    var store=new SessionHistory(file);
+    for(int i=0;i<3;i++) store.Add(sessions.Rows.Last() with {During=105});
+    var loaded=new SessionHistory(file);
+    Check(loaded.Predict("play.exe",100,false)<0 && loaded.Predict("other.exe",100,false)==null,"persistent per-app regression");
+    coach=new Coach(settings,fake,loaded,null);
+    for(int i=0;i<4;i++) view=coach.Update(app,good,"");
+    Check(!fake.Busy && view.Decision.Contains("Skipping"),"learned avoidance");
+}
+finally { File.Delete(file); }
+
+Check(sessions.Rows[0].During==135 && sessions.Rows[0].TrialSamples==1,"early regression preserved");
+fake = new FakeTrial();
+coach = new Coach(settings, fake, new SessionHistory(null), null);
+for (int i=0;i<7;i++) coach.Update(app,good,"");
+Check(fake.Stops==1,"no measurable improvement rolls back");
+fake = new FakeTrial();
+coach = new Coach(settings, fake, new SessionHistory(null), null);
+for (int i=0;i<4;i++) coach.Update(app,good,"");
+for (int i=0;i<2;i++) coach.Update(app with { Rtt=null },good,"");
+Check(fake.Stops==1,"missing measurements roll back");
+var audit = await WindowsActivity.TcpSettings(CancellationToken.None);
+Check(audit.Contains("Auto-tuning") && audit.Contains("RSS"),"Windows TCP profile and offload audit " + audit);
+var tcpProfile=PriorityProfile.For(app,sessions);
+var udpProfile=PriorityProfile.For(app with {Tcp=0,Udp=1},sessions);
+Check(tcpProfile.Automatic && !udpProfile.Automatic && tcpProfile.Restart==RestartRequirement.None && udpProfile.Restart==RestartRequirement.None,"profile restart and UDP safety");
+var learned=new SessionHistory(null);
+for (int i=0;i<3;i++) learned.Add(sessions.Rows[0] with {Baseline=50});
+Check(PriorityProfile.For(app,learned).ReviewAtMs==65 && PriorityProfile.For(app with {App="different.exe"},learned).ReviewAtMs==80,"application-specific review threshold");
+using (var stats = new UdpActivity(false))
+{
+    stats.Select(42);
+    byte[] v4 = {42,0,0,0,64,0,0,0,192,0,2,1,127,0,0,1,1,187,2,0};
+    stats.Record(42,v4);
+    Check(stats.Drain().Contains("1 sent   0 received   64 B   Latest peer 192.0.2.1:443"),"UDP IPv4 send metadata");
+    var v6 = new byte[44];
+    v6[0]=42; v6[4]=80; v6[39]=1; v6[43]=53;
+    stats.Record(59,v6);
+    Check(stats.Drain().Contains("0 sent   1 received   80 B   Latest peer [::1]:53"),"UDP IPv6 receive metadata");
+    stats.Record(42,v4);
+    stats.Select(43);
+    stats.Record(42,v4);
+    stats.Record(42,v4.AsSpan(0,4));
+    Check(!stats.Drain().Contains("peer"),"PID isolation and truncated event rejection");
+}
+using (var stats = new UdpActivity(true))
+using (var sink = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0)))
+using (var source = new System.Net.Sockets.UdpClient(0))
+{
+    stats.Select(Environment.ProcessId);
+    stats.Summary();
+    for (int i=0;i<16;i++)
+    {
+        await source.SendAsync(new byte[]{1},1,(System.Net.IPEndPoint)sink.Client.LocalEndPoint);
+        await sink.ReceiveAsync().WaitAsync(TimeSpan.FromSeconds(2));
+    }
+    await Task.Delay(1500);
+    var summary=stats.Summary();
+    Console.WriteLine(summary);
+    Check(summary.Contains("All Windows UDP"),"live UDP system counters");
+}
+fake=new FakeTrial();
+coach=new Coach(settings,fake,new SessionHistory(null),null);
+for (int i=0;i<4;i++) coach.Update(app,good,"");
+fake.Lost=true;
+coach.Update(app,good,"");
+Check(fake.Stops==1,"lost verification rollback");
+Check(NetworkHelper.Serve(new[]{"--network-helper","invalid","1","2","trace"})==2,
+    "helper rejects malformed channel");
+Check(NetworkHelper.Serve(new[]{"--network-helper",Guid.NewGuid().ToString("N"),"1","2","unknown"})==2,
+    "helper rejects unknown operation");
+try
+{
+    using var wrong = await NetworkHelper.Launch(Environment.ProcessId,"WrongTarget.exe",false,false);
+    throw new Exception("Unexpected helper launch");
+}
+catch (InvalidOperationException) { Console.WriteLine("PASS stale PID selection rejected before launch"); }
+Check(new Options().Prioritize("play.exe").Active("play.exe"),"priority selection starts Auto");
+var switched=settings.Prioritize("other.exe");
+Check(switched.AuthorizedApp=="" && switched.OptimizationMode==Optimization.Interactive &&
+    !switched.Active("play.exe") && switched.Active("other.exe"),"priority change resets previous authorization");
+Check(settings.Prioritize("play.exe").OptimizationMode==Optimization.Autonomous &&
+    settings.Prioritize("").Active("other.exe"),"same-app authorization and automatic selection");
+var runningApps=WindowsActivity.Applications();
+Check(runningApps.Length>0 && runningApps.All(p=>p.Processes>0 && p.Tcp>=0 && p.Udp>=0) &&
+    runningApps.Select(p=>p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==runningApps.Length,"live running app groups");
+class FakeTrial : ITrial
+{
+    public bool Busy { get; private set; }
+    public bool Lost;
+    public bool Verified => Busy && !Lost;
+    public string Message => Busy ? "Testing" : "No active trial";
+    public int Calls, Stops;
+    public bool TryStart(string app) { Calls++; return Busy=true; }
+    public void Stop() { Stops++; Busy=false; }
+}

@@ -1,0 +1,312 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace NexusDock.NetworkIntelligence;
+
+internal enum Optimization { Silent, Interactive, Autonomous }
+internal enum RestartRequirement { None, Application, Adapter, Windows }
+internal record PriorityProfile(string Executable, string Protocol, double ReviewAtMs,
+    RestartRequirement Restart, bool Automatic)
+{
+    public static PriorityProfile For(Activity app, SessionHistory history)
+    {
+        var prior = history.Rows.Where(x => x.App == app.App && x.Baseline.HasValue)
+            .Select(x => x.Baseline.Value).TakeLast(10).ToArray();
+        double threshold = prior.Length >= 3 ? Math.Max(30, prior.Average() * 1.3) : 80;
+        // Both supported DSCP policies are transient. UDP bindings have no peer RTT.
+        return new(app.App, app.Tcp > 0 ? "TCP" : "UDP", threshold, RestartRequirement.None,
+            app.Tcp > 0 && PolicyTrial.SafeName(app.App));
+    }
+}
+internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
+    string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null)
+{
+    public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
+    public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
+        $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
+        $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
+}
+
+internal sealed class SessionHistory
+{
+    static readonly object gate = new();
+    readonly string file;
+    public List<SessionResult> Rows { get; private set; } = new();
+    public string Warning = "";
+    public SessionHistory(string path)
+    {
+        file = path;
+        if (path == null) return;
+        lock (gate)
+        {
+            try { Rows = Load(); }
+            catch { Warning = "Session history unreadable. Using memory only."; file = null; }
+        }
+    }
+
+    List<SessionResult> Load() => File.Exists(file) ?
+        (JsonSerializer.Deserialize<List<SessionResult>>(File.ReadAllText(file)) ?? new()).Where(x => x != null).TakeLast(256).ToList() : new();
+
+    public void Add(SessionResult result)
+    {
+        lock (gate)
+        {
+            try
+            {
+                if (file != null) Rows = Load();
+                Rows.Add(result);
+                if (Rows.Count > 256) Rows.RemoveAt(0);
+                if (file == null) return;
+                File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(Rows));
+                File.Move(file + ".tmp", file, true);
+            }
+            catch { Warning = "Session history could not be saved."; }
+        }
+    }
+
+    // Local k-nearest-neighbors regression. Cold starts have no prediction.
+    public double? Predict(string app, double baseline, bool competing)
+    {
+        var matches = Rows.Where(x => x.App == app && x.Baseline > 0 && x.During.HasValue && x.Competition == competing)
+            .OrderBy(x => Math.Abs(x.Baseline.Value - baseline)).Take(5).ToArray();
+        return matches.Length < 3 ? null : matches.Average(x => 100 * (1 - x.During.Value / x.Baseline.Value));
+    }
+}
+
+internal record Dashboard(Activity Traffic, string Audit, string Events, string LastReport, string Decision,
+    string ApprovalKey, int? Health, double[] Trend, string TrialStatus);
+
+internal sealed class Coach
+{
+    readonly Options options;
+    readonly ITrial trial;
+    SessionHistory history;
+    readonly object gate = new();
+    bool disabled;
+    public void Disable()
+    {
+        lock (gate) { disabled = true; trial?.Stop(); }
+    }
+    public void LoadHistory(string file)
+    {
+        history = new SessionHistory(file);
+        lastReport = history.Rows.LastOrDefault()?.ToString();
+    }
+    readonly Action<string> notify;
+    readonly Queue<string> events = new();
+    readonly Queue<double> trend = new();
+    readonly List<double> before = new(), during = new();
+    readonly HashSet<string> issues = new();
+    readonly List<string> actions = new();
+    Activity active;
+    DateTimeOffset started;
+    string key, decision = "", pending, lastReport, lastTrial = "";
+    bool attempted, running, measuring, competition, warned, completed;
+    int missing;
+    double sum;
+    int batches;
+    public string LastReport => lastReport;
+    public volatile string Approval;
+
+    public Coach(Options settings, ITrial policy, SessionHistory store, Action<string> notification)
+    {
+        options = settings;
+        trial = policy;
+        history = store;
+        notify = notification;
+        lastReport = history.Rows.LastOrDefault()?.ToString();
+    }
+
+    void Log(string message, bool important = false, bool action = false)
+    {
+        events.Enqueue($"{DateTime.Now:T}   {message}");
+        if (events.Count > 10) events.Dequeue();
+        if (action) actions.Add(message);
+        if (important && options.OptimizationMode != Optimization.Silent) notify?.Invoke(message);
+    }
+
+    public static int? Score(NetworkProbe.Sample s) => s == null || s.Sent == 0 ? null :
+        s.Received == 0 ? 0 : (int)Math.Round(100 - Math.Min(40, (s.MeanRttMs ?? 0) / 5) -
+            Math.Min(20, s.MeanRttVariationMs ?? 20) - Math.Min(40, s.ProbeLossPercent * 2));
+
+    public void Finish()
+    {
+        if (active == null) return;
+        if (running) { trial.Stop(); Log("Session ended. Rollback requested.", false, true); }
+        var result = new SessionResult(active.App, started, (int)(DateTimeOffset.UtcNow - started).TotalSeconds,
+            before.Count == 0 ? null : before.Average(), during.Count == 0 ? null : during.Average(),
+            issues.Count == 0 ? "No issues observed" : string.Join(" / ", issues),
+            actions.Count == 0 ? "No adjustments" : string.Join(" / ", actions), competition, active.Profile,
+            during.Count, batches == 0 ? null : sum / batches);
+        history.Add(result);
+        lastReport = result.ToString();
+        Log($"Session report ready for {active.App}.");
+        active = null;
+        running = false;
+        pending = Approval = null;
+    }
+
+    public Dashboard Update(Activity a, NetworkProbe.Sample sample, string audit)
+    {
+        if (active?.Pid != a.Pid || active?.App != a.App)
+        {
+            Finish();
+            if (a.App.Length != 0)
+            {
+                active = a;
+                started = DateTimeOffset.UtcNow;
+                issues.Clear(); actions.Clear(); before.Clear(); during.Clear(); trend.Clear();
+                attempted = measuring = competition = warned = completed = false;
+                missing = 0;
+                sum = batches = 0;
+                key = a.FlowKey;
+                decision = "";
+                Log($"{a.App} detected. {a.Profile} profile. {history.Rows.Count(x => x.App == a.App)} prior sessions.");
+                Log(audit.StartsWith("Audit unavailable") ? audit : "Adapter and TCP audit completed. No global settings changed.");
+            }
+        }
+        if (trial != null && lastTrial != trial.Message)
+        {
+            lastTrial = trial.Message;
+            if (lastTrial != "No active trial" || actions.Count > 0)
+                Log(lastTrial, lastTrial.StartsWith("Trial failed"), active != null);
+        }
+        if (active != null)
+        {
+            if (active.Profile != a.Profile)
+            {
+                active = a;
+                Log("Profile changed to " + a.Profile);
+            }
+            if (sample?.MeanRttMs is double value)
+            {
+                sum += value;
+                batches++;
+                trend.Enqueue(value);
+                if (trend.Count > 36) trend.Dequeue();
+            }
+            if (sample?.ProbeLossPercent > 0 && issues.Add("Missing ICMP replies"))
+                Log("Missing ICMP replies. Check target filtering or congestion.", true);
+            if (sample?.MeanRttVariationMs > 15 && issues.Add("Elevated ICMP jitter"))
+                Log("Probe jitter exceeded 15 ms. Check competing transfers.");
+            if (a.Competition != "" && !competition)
+            {
+                competition = true;
+                issues.Add("Concurrent TCP activity");
+                Log("Possible contention. " + a.Competition, true);
+            }
+            Evaluate(a);
+        }
+        return new Dashboard(a, audit, string.Join("\n", events.Reverse()), lastReport,
+            (active == null ? "Waiting for a network application" : decision) + " " + history.Warning,
+            pending, Score(sample), trend.ToArray(), trial?.Message);
+    }
+
+    void Evaluate(Activity a)
+    {
+        if (running)
+        {
+            if (!trial.Busy)
+            {
+                running = false;
+                Log("Trial ended. " + trial.Message, true, true);
+                decision = "Trial ended";
+                return;
+            }
+            if (a.FlowKey != key) { Rollback("TCP connection changed"); return; }
+            if (!trial.Verified)
+            {
+                if (measuring) Rollback("Policy verification lost");
+                else decision = "Waiting for policy verification";
+                return;
+            }
+            if (!measuring)
+            {
+                measuring = true;
+                Log("Verified TCP DSCP 34. Skipping the transition interval.", false, true);
+                decision = "Measuring the same TCP connection";
+                return;
+            }
+            if (a.Rtt == null)
+            {
+                if (++missing >= 2) Rollback("Missing fresh application RTT");
+                return;
+            }
+            missing = 0;
+            during.Add(a.Rtt.Value);
+            var baseline = before.Average();
+            var measured = during.Average();
+            decision = $"TCP baseline {baseline:0.#} ms   During priority {measured:0.#} ms";
+            if (a.Rtt > baseline * 1.25 + 5 || (during.Count >= 3 && measured > baseline * .9))
+                Rollback("Insufficient improvement. " + decision);
+            else if (during.Count >= 3 && !completed)
+            {
+                completed = true;
+                Log(decision + ". Observed improvement. Policy expires at 60 seconds.", true, true);
+            }
+            return;
+        }
+        if (attempted) return;
+        if (a.FlowKey != key)
+        {
+            before.Clear(); pending = Approval = null; key = a.FlowKey;
+        }
+        if (a.Rtt == null || trial == null || trial.Busy)
+        {
+            before.Clear();
+            pending = Approval = null;
+            decision = trial?.Busy == true ? trial.Message : a.Tcp == 0 ?
+                "UDP binding only. No peer RTT available for validation." :
+                "No fresh Windows TCP RTT. Automatic changes withheld.";
+            if (!warned) { Log(decision); warned = true; }
+            return;
+        }
+        before.Add(a.Rtt.Value);
+        if (before.Count > 5) before.RemoveAt(0);
+        if (before.Count < 3) { decision = $"Collecting TCP baseline {before.Count}/3"; return; }
+        double mean = before.Average();
+        var predicted = history.Predict(a.App, mean, competition);
+        var profile = PriorityProfile.For(a, history);
+        double threshold = profile.ReviewAtMs;
+        if (mean < threshold || predicted < 10 || !profile.Automatic || profile.Restart != RestartRequirement.None)
+        {
+            pending = Approval = null;
+            decision = predicted < 10 ? $"Local model predicts {predicted:0.#}% reduction. Skipping trial." :
+                $"No supported adjustment indicated. TCP {mean:0.#} ms, review threshold {threshold:0.#} ms.";
+            return;
+        }
+        if (issues.Add("Elevated TCP RTT")) Log($"TCP {mean:0.#} ms exceeds {threshold:0.#} ms. Consider temporary priority.", true);
+        decision = $"Recommend TCP DSCP 34 for {a.App}. " + (predicted.HasValue ?
+            $"Local nearest-neighbor estimate {predicted:0.#}% reduction." : "Insufficient trial history for prediction.");
+        if (options.OptimizationMode == Optimization.Silent) return;
+        pending ??= Guid.NewGuid().ToString("N");
+        bool approved = options.OptimizationMode == Optimization.Autonomous &&
+            string.Equals(options.AuthorizedApp, a.App, StringComparison.OrdinalIgnoreCase);
+        if (!approved && Approval != pending) return;
+        Approval = pending = null;
+        lock (gate)
+        {
+            if (disabled) return;
+            if (!trial.TryStart(a.App))
+            {
+                attempted = true;
+                decision = "Trial unavailable. " + trial.Message;
+                Log(decision, false, true);
+                return;
+            }
+            attempted = running = true;
+            Log($"Authorized TCP priority requested for {a.App}. No restart.", false, true);
+        }
+    }
+
+    void Rollback(string reason)
+    {
+        trial.Stop();
+        running = false;
+        decision = reason + ". Rollback requested.";
+        Log(decision, true, true);
+    }
+}

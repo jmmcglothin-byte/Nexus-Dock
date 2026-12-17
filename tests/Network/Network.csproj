@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="DashboardSmoke.cs" />
+    <EmbeddedResource Include="../../src/NexusDock/NetworkIntelligence/Trial.ps1" LogicalName="NetworkTrial" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+    <Compile Include="../../src/NexusDock/NetworkIntelligence/*.cs" />
+  </ItemGroup>
+</Project>

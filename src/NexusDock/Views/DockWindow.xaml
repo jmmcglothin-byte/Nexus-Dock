@@ -238,6 +238,8 @@
                 </Button>
                 <Button x:Name="TaskManagerButton" Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
                         ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
+                <Button x:Name="NetworkIntelligenceButton" Style="{StaticResource ToolButton}" Content="&#xE968;"
+                        Click="NetworkIntelligence_Click" ToolTip="Network Intelligence" />
                 <Button x:Name="PcCareButton" Style="{StaticResource ToolButton}" Content="&#xE95E;" Click="PcCare_Click"
                         ToolTip="PC care: clean junk, startup apps, repair Windows" />
                 <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
