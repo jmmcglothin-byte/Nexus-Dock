@@ -53,18 +53,24 @@ internal static class PathTrace
         return b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31;
     }
 
-    // Home router, then the first provider router that answers, then the furthest point reached.
-    public static string Describe(Hop[] hops)
+    // Providers use private addresses too. Home ends at the first gap in replies or jump in delay.
+    internal static Hop HomeEdge(Hop[] hops)
     {
-        var seen = hops.Where(h => h.Ms != null).ToArray();
-        if (seen.Length == 0) return "No router on the way answered.";
-        // Providers use private addresses too. Home ends at the first gap in replies or jump in delay.
         Hop home = null;
         foreach (var hop in hops)
         {
             if (hop.Ms is not double ms || !hop.Home || hop.Server || home != null && ms - home.Ms > 10) break;
             home = hop;
         }
+        return home;
+    }
+
+    // Home router, then the first provider router that answers, then the furthest point reached.
+    public static string Describe(Hop[] hops)
+    {
+        var seen = hops.Where(h => h.Ms != null).ToArray();
+        if (seen.Length == 0) return "No router on the way answered.";
+        var home = HomeEdge(hops);
         var provider = seen.FirstOrDefault(h => h.Number > (home?.Number ?? 0) && !h.Server);
         var end = seen[^1];
         return (home == null ? "Home network not visible" : $"Home network {home.Ms:0.#} ms") +

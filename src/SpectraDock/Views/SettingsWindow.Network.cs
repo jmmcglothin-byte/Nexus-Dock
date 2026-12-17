@@ -207,14 +207,16 @@ public partial class SettingsWindow
         var state = Hint("");
         state.FontSize = 16;
         state.Foreground = Ui.Text;
-        var tune = Ui.Button("Auto-Tune Network");
+        var lag = new LagPanel();
+        _root.Children.Add(lag);
+        var tune = Ui.Button("Find what's causing my lag");
         tune.HorizontalAlignment = HorizontalAlignment.Stretch;
         tune.FontSize = 17;
         tune.Padding = new Thickness(12);
         tune.Foreground = Mint;
         tune.BorderBrush = Mint;
         _root.Children.Add(tune);
-        Hint("Starts automatic detection, game server discovery, ICMP checks and local history for app names and performance. Priority changes require approval unless explicitly authorized.");
+        Hint("Finds your game and its server, then measures the way there while you play. Keeps app names and timings on this PC. It doesn't change any network settings.");
         var decision = Hint("");
         decision.Foreground = Ui.Text;
         var approval = Ui.Button("Approve 60-second TCP priority trial");
@@ -341,6 +343,7 @@ public partial class SettingsWindow
             var report = read?.Invoke() ?? NetworkSession.Latest;
             var panel = report.Dashboard;
             var a = panel?.Traffic;
+            lag.Show(report.Lag);
             recommendations.Text = panel?.Adapter == null ? "Start monitoring to inspect active adapters." :
                 panel.Adapter.Link + "   " + panel.Adapter.Summary;
             recovery.Visibility=NetworkSession.Trial?.RecoveryPending==true ? Visibility.Visible : Visibility.Collapsed;
@@ -371,11 +374,11 @@ public partial class SettingsWindow
         };
         _refreshNetwork();
         var result = Hint("");
-        if(NetworkSession.Trial!=null)
+        if(advancedNetwork && NetworkSession.Trial!=null)
         {
             Section("Optional administrator helper");
-            Hint(!advancedNetwork ? "Auto-Tune finds the game server by itself. This helper is only needed to try temporary priority. Windows asks each time. Priority trials still require authorization." : "Choose a priority app above. Windows will ask once. The helper can trace that process if endpoint tracing is enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
-            var access = Ui.Button(advancedNetwork ? "Enable for this session" : "Enable automatic endpoint discovery");
+            Hint("Only needed for priority trials. Game server discovery works without it. Choose a priority app above. Windows will ask once. The helper can trace that process if endpoint tracing is enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
+            var access = Ui.Button("Enable for this session");
             var disconnect = Ui.Button("Disconnect and roll back");
             _root.Children.Add(access);
             _root.Children.Add(disconnect);
@@ -398,7 +401,7 @@ public partial class SettingsWindow
                 if (selected == null || launching) return;
                 launching = true;
                 _refreshNetwork();
-                try { await NetworkSession.Elevate(selected,!advancedNetwork); result.Text = "Session helper ready"; }
+                try { await NetworkSession.Elevate(selected,false); result.Text = "Session helper ready"; }
                 catch (Exception ex) { result.Text = "Helper unavailable. " + ex.Message; }
                 finally { launching = false; _refreshNetwork?.Invoke(); }
             };
@@ -455,8 +458,8 @@ public partial class SettingsWindow
             Save(draft);
         };
         if (!advancedNetwork || NetworkSession.Trial == null) return;
-        Section("Temporary application priority");
-        Hint("Uses the selected priority app. Marks outbound packets with DSCP 34 for up to 60 seconds. Requires Windows QoS permissions. Routers may ignore markings. No restart for TCP or UDP. Manual trials expire automatically and do not establish improvement. Applying settings ends the trial.");
+        Section("Experimental: temporary priority");
+        Hint("No test so far has shown this lowers ping. It can only help when traffic is queuing. Uses the selected priority app. Marks outbound packets with DSCP 34 for up to 60 seconds. Requires Windows QoS permissions. Routers may ignore markings. No restart for TCP or UDP. Manual trials expire automatically and do not establish improvement. Applying settings ends the trial.");
         string protocol = "UDP";
         Pills("Protocol", new[] { "UDP", "TCP" }, protocol, v => protocol = v);
         var start = Ui.Button("Try priority for 60 seconds");

@@ -9,90 +9,95 @@ using SpectraDock.NetworkIntelligence;
 
 namespace SpectraDock.Controls;
 
-// Retained WPF shapes. Lighting owns brush colors, state clocks own opacity and transforms.
+// A gauge like CPU, GPU and RAM: the ping to the game server while playing, a signal mark otherwise.
+// Lighting owns brush colors, state clocks own opacity and transforms.
 public sealed class SniIcon : Viewbox
 {
+    const double Ring=46.6, Weight=6.8, Full=200; // a full ring is 200 ms
     readonly Canvas plate = new() { Width=100, Height=100 };
-    readonly Canvas lights = new() { Width=100, Height=100 };
-    readonly Polygon outline;
+    readonly Canvas mark = new() { Width=100, Height=100 };
+    readonly Path level;
+    readonly UIElement[][] waves = new UIElement[3][];
+    readonly Ellipse ripple;
     readonly ScaleTransform spread = new(1,1,50,50);
-    readonly Ellipse[] nodes = new Ellipse[6], pulses = new Ellipse[6];
-    readonly TranslateTransform[] offsets = new TranslateTransform[6];
-    readonly SolidColorBrush dark=new(), ink=new(), face=new(), core=new(), accent=new();
-    readonly TextBlock counter = new() {FontSize=29,FontWeight=FontWeights.Bold,
+    readonly SolidColorBrush ink=new(), ring=new(), accent=new(), face=new(), dark=new();
+    readonly TextBlock number = new() { Width=100, FontSize=28, FontWeight=FontWeights.SemiBold, Foreground=Brushes.White,
+        FontFamily=new FontFamily("Segoe UI Variable Display, Segoe UI"), TextAlignment=TextAlignment.Center,
+        LineHeight=36, LineStackingStrategy=LineStackingStrategy.BlockLineHeight, Visibility=Visibility.Collapsed };
+    readonly TextBlock counter = new() {FontSize=22,FontWeight=FontWeights.Bold,
         TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
     readonly Border badge;
-    readonly Polygon ripple;
     Storyboard clocks;
     SniState state;
-    bool moving, configured, sync;
-    int intensity, speed, count;
-    Color primary, background, foreground, secondary;
+    bool moving, configured, sync, rated;
+    int intensity, speed, count, shown=-1;
+    Color primary, foreground, secondary, background;
     Color? signal;
     internal SniState State => state;
     internal bool Animated => clocks!=null;
     internal bool BadgeVisible => badge.Visibility==Visibility.Visible;
     internal double Phase => clocks?.GetCurrentTime(this)?.TotalMilliseconds ?? 0;
-    internal double NodeOpacity(int index) => nodes[index].Opacity;
+    internal double NodeOpacity(int index) => waves[Math.Clamp(index/2,0,2)][0].Opacity;
     internal bool Paused => clocks!=null && clocks.GetIsPaused(this);
     internal Color LightColor => signal??primary;
     internal Color StrokeColor => ink.Color;
-    internal Color CenterColor => core.Color;
 
-    static Point Polar(double angle,double distance)
+    static Point Around(double degrees,double radius)
     {
-        double radians=angle*Math.PI/180;
-        return new(50+Math.Sin(radians)*distance,50-Math.Cos(radians)*distance);
+        double a=degrees*Math.PI/180;
+        return new(50+Math.Cos(a)*radius,50+Math.Sin(a)*radius);
     }
 
-    static Ellipse Dot(Canvas parent,Point center,double radius,Brush fill)
+    static Geometry Arc(double radius,double from,double sweep)
     {
-        var dot=new Ellipse { Width=radius*2,Height=radius*2,Fill=fill };
-        Canvas.SetLeft(dot,center.X-radius);
-        Canvas.SetTop(dot,center.Y-radius);
-        parent.Children.Add(dot);
-        return dot;
-    }
-
-    static Polygon Hex(double radius,Brush stroke,double width,Brush fill=null)
-    {
-        var shape=new Polygon { Stroke=stroke,StrokeThickness=width,Fill=fill,StrokeLineJoin=PenLineJoin.Miter };
-        for(int i=0;i<6;i++) shape.Points.Add(Polar(i*60,radius));
+        var figure=new PathFigure { StartPoint=Around(from,radius), IsFilled=false };
+        figure.Segments.Add(new ArcSegment(Around(from+sweep,radius),new Size(radius,radius),0,sweep>180,SweepDirection.Clockwise,true));
+        var shape=new PathGeometry();
+        shape.Figures.Add(figure);
+        shape.Freeze();
         return shape;
+    }
+
+    static Path Line(Panel parent,Geometry shape,Brush brush,double width)
+    {
+        var path=new Path { Data=shape,Stroke=brush,StrokeThickness=width,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round };
+        parent.Children.Add(path);
+        return path;
+    }
+
+    static Ellipse Disc(Panel parent,double radius,Brush fill)
+    {
+        var disc=new Ellipse { Width=radius*2,Height=radius*2,Fill=fill };
+        Canvas.SetLeft(disc,50-radius);
+        Canvas.SetTop(disc,50-radius);
+        parent.Children.Add(disc);
+        return disc;
     }
 
     public SniIcon()
     {
         IsHitTestVisible=false;
         Child=plate;
-        var center=new Point(50,50);
-        plate.Children.Add(lights);
-        outline=Hex(47.7,ink,3.8,face);
-        lights.Children.Add(outline);
-        lights.Children.Add(Hex(44.8,core,.9));
-        for(int i=0;i<6;i++)
-        {
-            var end=Polar(i*60,32.7);
-            lights.Children.Add(new Line { X1=50,Y1=50,X2=end.X,Y2=end.Y,
-                Stroke=ink,StrokeThickness=4.1 });
-        }
-        for(int i=0;i<6;i++)
-        {
-            var point=Polar(i*60,32.7);
-            nodes[i]=Dot(lights,point,7.6,ink);
-            Dot(lights,point,3.2,face);
-            pulses[i]=Dot(lights,center,2.5,core);
-            pulses[i].RenderTransform=offsets[i]=new TranslateTransform();
-        }
-        Dot(lights,center,13.1,ink);
-        Dot(lights,center,9.1,core);
-        ripple=Hex(41,ink,2.3);
-        lights.Children.Add(ripple);
+        Disc(plate,Ring-Weight/2,new SolidColorBrush(Color.FromArgb(120,10,24,28)));
+        Line(plate,Arc(Ring,120,300),new SolidColorBrush(Color.FromArgb(40,255,255,255)),Weight);
+        level=Line(plate,null,ring,Weight);
+        level.Visibility=Visibility.Collapsed;
+        plate.Children.Add(mark);
+        waves[0]=new UIElement[] { Disc(mark,7.5,ink) };
+        waves[1]=new UIElement[] { Line(mark,Arc(17,-48,96),ink,6), Line(mark,Arc(17,132,96),ink,6) };
+        waves[2]=new UIElement[] { Line(mark,Arc(28,-48,96),ink,6), Line(mark,Arc(28,132,96),ink,6) };
+        Canvas.SetTop(number,32);
+        plate.Children.Add(number);
+        ripple=Disc(plate,40,Brushes.Transparent);
+        ripple.Stroke=ink;
+        ripple.StrokeThickness=3;
+        ripple.Opacity=0;
+        spread.CenterX=spread.CenterY=40;
         ripple.RenderTransform=spread;
-        badge=new Border { Child=counter,Width=38,Height=38,CornerRadius=new CornerRadius(19),
-            Background=accent,BorderBrush=face,BorderThickness=new Thickness(2),Visibility=Visibility.Collapsed };
-        Canvas.SetLeft(badge,61);
-        Canvas.SetTop(badge,60);
+        badge=new Border { Child=counter,Width=32,Height=32,CornerRadius=new CornerRadius(16),
+            Background=accent,BorderBrush=dark,BorderThickness=new Thickness(2),Visibility=Visibility.Collapsed };
+        Canvas.SetLeft(badge,68);
+        Canvas.SetTop(badge,0);
         plate.Children.Add(badge);
         IsVisibleChanged+=(_,_)=>SetVisible(IsVisible);
         Unloaded+=(_,_)=>SetVisible(false);
@@ -105,24 +110,33 @@ public sealed class SniIcon : Viewbox
         if(show) clocks.Resume(this); else clocks.Pause(this);
     }
 
-    // A single inherited light drives the whole mark. Keep the line work legible
-    // against the dock foreground even when the selected light is very bright.
     static double Luma(Color c) => (299*c.R+587*c.G+114*c.B)/1000;
-    static Color Blend(Color a, Color b, double mix) => Color.FromRgb(
-        (byte)Math.Round(a.R+(b.R-a.R)*mix),(byte)Math.Round(a.G+(b.G-a.G)*mix),
-        (byte)Math.Round(a.B+(b.B-a.B)*mix));
 
     void Paint()
     {
-        var light=signal??primary;
-        double span=Luma(light)-Luma(background);
-        double shade=span<=0 ? 0 : Math.Clamp((Luma(light)-Luma(foreground)*.44)/span,0,.85);
-        ink.Color=Blend(light,background,shade);
-        face.Color=foreground;
-        core.Color=Blend(light,foreground,.63);
+        ink.Color=LightColor;
+        ring.Color=!rated || shown<100 ? LightColor : shown<160 ? Color.FromRgb(255,184,77) : Color.FromRgb(255,77,77);
         accent.Color=signal??secondary;
+        face.Color=foreground;
         dark.Color=background;
         counter.Foreground=Luma(accent.Color)>Luma(foreground)*.55 ? dark : face;
+    }
+
+    internal void ShowPing(double? ms,bool colors)
+    {
+        int next=ms is double value ? (int)Math.Clamp(Math.Round(value),1,999) : -1;
+        if(next==shown && rated==colors) return;
+        shown=next;
+        rated=colors;
+        bool known=next>0;
+        mark.Visibility=known ? Visibility.Collapsed : Visibility.Visible;
+        number.Visibility=level.Visibility=known ? Visibility.Visible : Visibility.Collapsed;
+        if(known)
+        {
+            number.Text=next.ToString();
+            level.Data=Arc(Ring,120,300*Math.Clamp(next/Full,.03,1));
+        }
+        Paint();
     }
 
     internal void ApplyFrame(Color[] frame,int leds)
@@ -168,80 +182,56 @@ public sealed class SniIcon : Viewbox
     {
         clocks?.Remove(this);
         clocks=null;
-        lights.Opacity=state==SniState.Disabled ? .35 : 1;
+        plate.Opacity=state==SniState.Disabled ? .45 : 1;
+        mark.Opacity=level.Opacity=1;
         ripple.Opacity=0;
-        outline.Opacity=1;
-        foreach(var node in nodes) node.Opacity=1;
-        foreach(var pulse in pulses) pulse.Opacity=0;
+        foreach(var wave in waves) foreach(var part in wave) part.Opacity=1;
         if(!moving)
         {
-            if(state==SniState.Degraded) outline.Opacity=.45;
+            if(state==SniState.Degraded) level.Opacity=mark.Opacity=.6;
             return;
         }
 
         double strength=intensity/100d;
         var board=new Storyboard {SpeedRatio=speed/100d};
         Timeline.SetDesiredFrameRate(board,24);
-        void Track(DependencyObject target,DependencyProperty property,double seconds,bool loop,params double[] values)
+        void Track(DependencyObject target,object property,double seconds,bool loop,params double[] values)
         {
             var animation=new DoubleAnimationUsingKeyFrames {Duration=TimeSpan.FromSeconds(seconds),
                 RepeatBehavior=loop ? RepeatBehavior.Forever : new RepeatBehavior(1), FillBehavior=FillBehavior.Stop};
             for(int i=0;i<values.Length;i++)
                 animation.KeyFrames.Add(new LinearDoubleKeyFrame(values[i],KeyTime.FromPercent(i/(values.Length-1d))));
-            if(target is Transform transform)
-            {
-                UIElement element=transform==spread ? ripple :
-                    pulses[Array.IndexOf(offsets,(TranslateTransform)transform)];
-                Storyboard.SetTarget(animation,element);
-                Storyboard.SetTargetProperty(animation,new PropertyPath("(0).(1)",RenderTransformProperty,property));
-            }
-            else
-            {
-                Storyboard.SetTarget(animation,target);
-                Storyboard.SetTargetProperty(animation,new PropertyPath(property));
-            }
+            Storyboard.SetTarget(animation,target);
+            Storyboard.SetTargetProperty(animation,property is PropertyPath path ? path : new PropertyPath(property));
             board.Children.Add(animation);
         }
-        if(state is SniState.Monitoring or SniState.Analysis or SniState.Detected or SniState.Discovery)
+        // Waves light up from the center outward. Rollback runs the other way.
+        if(state is SniState.Monitoring or SniState.Analysis or SniState.Detected or SniState.Discovery or SniState.Optimizing or SniState.Rollback)
         {
-            double seconds=state switch { SniState.Analysis=>1.8, SniState.Discovery=>2.5,
-                SniState.Detected=>1.65, _=>4.2 };
-            for(int i=0;i<6;i++)
+            double seconds=state switch { SniState.Analysis=>1.8, SniState.Discovery=>2.5, SniState.Detected=>1.65,
+                SniState.Optimizing or SniState.Rollback=>1.3, _=>4.2 };
+            for(int i=0;i<3;i++)
             {
-                double resting=1-.42*strength;
+                int turn=state==SniState.Rollback ? 2-i : i;
                 var steps=new double[9];
-                Array.Fill(steps,resting);
-                steps[i+1]=1;
-                steps[i+2]=1;
-                Track(nodes[i],OpacityProperty,seconds,state!=SniState.Detected,steps);
-            }
-            if(state==SniState.Discovery) Track(outline,OpacityProperty,seconds,true,1,1-.22*strength,1);
-        }
-        if(state is SniState.Optimizing or SniState.Rollback)
-        {
-            bool forward=state==SniState.Optimizing;
-            for(int i=0;i<6;i++)
-            {
-                var point=Polar(i*60,32.7);
-                void Travel(DependencyProperty p,double distance) =>
-                    Track(offsets[i],p,1.3,forward,forward?0:distance,forward?distance:0);
-                Travel(TranslateTransform.XProperty,point.X-50);
-                Travel(TranslateTransform.YProperty,point.Y-50);
-                Track(pulses[i],OpacityProperty,1.3,forward,0,strength,strength,0);
+                Array.Fill(steps,1-.6*strength);
+                steps[turn*2+1]=steps[turn*2+2]=1;
+                foreach(var part in waves[i]) Track(part,OpacityProperty,seconds,state!=SniState.Detected,steps);
             }
         }
         if(state==SniState.Success)
         {
-            Track(spread,ScaleTransform.ScaleXProperty,1.15,false,.22,1);
-            Track(spread,ScaleTransform.ScaleYProperty,1.15,false,.22,1);
+            foreach(var axis in new[]{ScaleTransform.ScaleXProperty,ScaleTransform.ScaleYProperty})
+                Track(ripple,new PropertyPath("(0).(1)",RenderTransformProperty,axis),1.15,false,.3,1);
             Track(ripple,OpacityProperty,1.15,false,0,strength,.6*strength,0);
         }
-        if(state==SniState.Idle) Track(lights,OpacityProperty,5,true,1,1-.24*strength,1);
-        if(state==SniState.Degraded) Track(outline,OpacityProperty,1.7,true,1,1-.50*strength,1);
+        if(state==SniState.Idle) Track(mark,OpacityProperty,5,true,1,1-.24*strength,1);
+        if(state==SniState.Degraded)
+            foreach(var part in new UIElement[]{mark,level}) Track(part,OpacityProperty,1.7,true,1,1-.5*strength,1);
         if(state==SniState.Recommendation)
         {
             double low=1-.35*strength;
-            Track(lights,OpacityProperty,3.4,true,1,low,1,low,1,1,1,1,1,1,1);
+            foreach(var part in new UIElement[]{mark,level}) Track(part,OpacityProperty,3.4,true,1,low,1,low,1,1,1,1,1,1,1);
         }
         clocks=board;
         clocks.Begin(this,HandoffBehavior.SnapshotAndReplace,true);

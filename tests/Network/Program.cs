@@ -737,6 +737,17 @@ Check(PathTrace.Describe(route)=="Home network 4 ms   Internet provider 38.5 ms 
 Check(PathTrace.Private(System.Net.IPAddress.Parse("192.168.1.1")) && PathTrace.Private(System.Net.IPAddress.Parse("172.20.0.1")) &&
     !PathTrace.Private(System.Net.IPAddress.Parse("172.32.0.1")) && !PathTrace.Private(System.Net.IPAddress.Parse("100.64.0.1")),"home address ranges");
 
+// Lag report: a provider with private routers, a typical fiber line, Wi-Fi, and nothing known.
+var lagged=LagReport.Build(route,5.4,80.7,true,720,720);
+Check(Math.Abs(lagged.Home-5.4)<.01 && Math.Abs(lagged.Provider-41.9)<.01 && Math.Abs(lagged.Onward-33.4)<.01 &&
+    lagged.Headline.Contains("provider's network") && lagged.Advice.Contains("mesh") && !lagged.Advice.Contains("lost"),"lag inside the provider, partly wireless link");
+var fiber=new PathTrace.Hop[]{new(1,.5,true,false),new(2,4,false,false),new(3,30,false,false),new(4,62,false,true)};
+Check(LagReport.Build(fiber,null,null,true) is {Home:.5,Provider:3.5,Onward:58,Total:62} far && far.Headline.Contains("to the game server") && far.Advice.Contains("region") && !far.Advice.Contains("mesh"),"lag from distance");
+Check(LagReport.Build(fiber,45,70,false,100,90) is LagReport wifi && wifi.Headline.Contains("home") && wifi.Advice.Contains("10%") &&
+    Math.Abs(wifi.Home+wifi.Provider+wifi.Onward-wifi.Total)<.01,"lag at home and lost replies");
+Check(LagReport.Build(fiber,1,20,true).Headline.Contains("fast") && LagReport.Build(null,5,null,true)==null &&
+    LagReport.Build(Array.Empty<PathTrace.Hop>(),2,80,true).Headline.Contains("outside your home"),"fast, unknown and unsplit routes");
+
 // SignalRGB frames: header, then three bytes per LED.
 byte[] Frame(int edge,int under,int rings,int cols,int rows,int missing=0)
 {

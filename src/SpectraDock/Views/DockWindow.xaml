@@ -227,13 +227,17 @@
             </StackPanel>
 
             <!-- Tools -->
-            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" MinWidth="30" MinHeight="30" Margin="2"
+            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" MinWidth="46" Margin="1" Padding="2"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Click="Sni_Click" ToolTip="Network Intelligence" AutomationProperties.Name="Network Intelligence">
                 <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}">
-                    <c:SniIcon x:Name="SniMark" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin=".5,.5">
-                        <c:SniIcon.RenderTransform><ScaleTransform x:Name="SniZoom"/></c:SniIcon.RenderTransform>
-                    </c:SniIcon>
-                    <TextBlock x:Name="SniValues" FontSize="11" VerticalAlignment="Center" TextAlignment="Center"
+                    <!-- Sized and labelled like the CPU, GPU and RAM gauges. -->
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <c:SniIcon x:Name="SniMark" Width="40" Height="40" HorizontalAlignment="Center" RenderTransformOrigin=".5,.5">
+                            <c:SniIcon.RenderTransform><ScaleTransform x:Name="SniZoom"/></c:SniIcon.RenderTransform>
+                        </c:SniIcon>
+                        <TextBlock x:Name="SniLabel" Text="NET" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="SniValues" FontSize="11" VerticalAlignment="Center" TextAlignment="Center" Margin="4,0"
                                TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                 </StackPanel>
             </Button>

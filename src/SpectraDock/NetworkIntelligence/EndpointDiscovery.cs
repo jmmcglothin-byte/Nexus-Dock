@@ -119,15 +119,23 @@ internal static class EndpointProbes
 {
     [DllImport("iphlpapi.dll")]
     static extern uint GetBestInterface(uint destination,out uint index);
+    static NetworkInterface Default()
+    {
+        if(GetBestInterface(0x01010101,out uint index)!=0) return null;
+        return NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n=>n.OperationalStatus==OperationalStatus.Up && n.Supports(NetworkInterfaceComponent.IPv4))
+            .FirstOrDefault(n=>n.GetIPProperties().GetIPv4Properties()?.Index==index);
+    }
+    public static bool Wired()
+    {
+        try { return Default()?.NetworkInterfaceType==NetworkInterfaceType.Ethernet; }
+        catch(NetworkInformationException) { return false; }
+    }
     public static string Gateway()
     {
         try
         {
-            if(GetBestInterface(0x01010101,out uint index)!=0) return null;
-            return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n=>n.OperationalStatus==OperationalStatus.Up && n.Supports(NetworkInterfaceComponent.IPv4))
-                .Select(n=>n.GetIPProperties()).FirstOrDefault(p=>p.GetIPv4Properties()?.Index==index)?
-                .GatewayAddresses.Select(g=>g.Address).FirstOrDefault(ip=>ip.AddressFamily==AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any))?.ToString();
+            return Default()?.GetIPProperties().GatewayAddresses.Select(g=>g.Address).FirstOrDefault(ip=>ip.AddressFamily==AddressFamily.InterNetwork && !ip.Equals(IPAddress.Any))?.ToString();
         }
         catch(Exception) { return null; }
     }

@@ -35,7 +35,7 @@ internal sealed record Options(Monitoring Mode = Monitoring.Off, string Target =
 }
 
 internal sealed record Report(string App, string Status, NetworkProbe.Sample Sample = null, string Advice = "", Dashboard Dashboard = null,
-    NetworkProbe.Sample Game = null);
+    NetworkProbe.Sample Game = null, LagReport Lag = null);
 
 // One line a minute in the app's own log, so a match can be reviewed afterwards. Never includes addresses.
 internal sealed class MeasurementLog
@@ -120,7 +120,11 @@ internal sealed class MonitorEngine : IDisposable
             using var service = new TraceClient();
             var summary = new MeasurementLog(diagnostics);
             string tracedServer = null, pathText = "";
-            Task<string> tracing = null;
+            Task<PathTrace.Hop[]> tracing = null;
+            PathTrace.Hop[] route = null;
+            LagReport lag = null;
+            var serverPing = new RecentPing();
+            var routerPing = new RecentPing();
             int serverPid = 0;
             try
             {
@@ -223,18 +227,28 @@ internal sealed class MonitorEngine : IDisposable
                         {
                             tracedServer = next.Address;
                             pathText = "Measuring the route to the game server";
+                            route = null;
+                            serverPing.Clear();
                             tracing = Task.Run(async () =>
                             {
                                 try
                                 {
                                     var hops = await PathTrace.Measure(next.Address, token);
                                     diagnostics?.Invoke("Network route: " + PathTrace.Describe(hops) + "   Hops " + PathTrace.Line(hops));
-                                    return PathTrace.Describe(hops);
+                                    return hops;
                                 }
-                                catch (Exception ex) when (ex is System.Net.NetworkInformation.PingException or OperationCanceledException or InvalidOperationException) { return "Route could not be measured."; }
+                                catch (Exception ex) when (ex is System.Net.NetworkInformation.PingException or OperationCanceledException or InvalidOperationException) { return Array.Empty<PathTrace.Hop>(); }
                             });
                         }
-                        if (tracing?.IsCompletedSuccessfully == true) pathText = tracing.Result;
+                        if (tracing?.IsCompletedSuccessfully == true)
+                        {
+                            route = tracing.Result;
+                            pathText = PathTrace.Describe(route);
+                        }
+                        routerPing.Add(local);
+                        if (next != null) serverPing.Add(game);
+                        if (next != null && route != null)
+                            lag = LagReport.Build(route, routerPing.Mean, serverPing.Mean, EndpointProbes.Wired(), serverPing.Sent, serverPing.Received) ?? lag;
                         string session=helper==null ? options.TraceUdp ? "Automatic tracing unavailable. "+service.Problem : "Tracing off" :
                             automatic ? "Automatic tracing" : "Administrator helper connected";
                         string trace=window.TraceStatus ?? window.Detail;
@@ -251,7 +265,7 @@ internal sealed class MonitorEngine : IDisposable
                         var dashboard = coach.Update(a, sample, audit + "\n" +
                             (tcp.IsCompletedSuccessfully ? tcp.Result : "Reading Windows TCP settings..."));
                         Latest = new(a.App, failure ?? (sample == null ? "Auto paused" : "Monitoring"), sample,
-                            advice + " " + advisor.StorageWarning, dashboard, game);
+                            advice + " " + advisor.StorageWarning, dashboard, game, lag);
                         if (options.Active(a.App)) summary.Add(a, helper != null, trace, next, game, sample, session, local);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }

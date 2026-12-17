@@ -53,10 +53,10 @@ public partial class SettingsWindow
         border.Arrange(new Rect(size));
         border.UpdateLayout();
         var labels = _root.Children.OfType<TextBlock>().Select(b => b.Text).ToArray();
-        if (!_root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Auto-Tune Network") ||
+        if (!_root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Find what's causing my lag") ||
             !labels.Contains("Automatic endpoint intelligence") ||
-            labels.Contains("Optional administrator helper") != (NetworkSession.Trial!=null) ||
-            _root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Enable automatic endpoint discovery") != (!advancedNetwork && NetworkSession.Trial!=null) ||
+            labels.Contains("Optional administrator helper") != (advancedNetwork && NetworkSession.Trial!=null) ||
+            !_root.Children.OfType<LagPanel>().Any() ||
             _root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Enable for this session") != advancedNetwork ||
             !labels.Contains("Network health") || labels.Contains("Optimization") != advancedNetwork ||
             labels.Contains("Dual-WAN comparison") != advancedNetwork ||
@@ -110,8 +110,7 @@ public partial class DockWindow
         VM.LanBrush=VM.PrimaryBrush;
         IconSmoke.Pump(200);
         Root.UpdateLayout();
-        if(SniMark.StrokeColor!=initial || ModSni.ActualWidth!=ExplorerButton.ActualWidth ||
-            ModSni.ActualHeight!=ExplorerButton.ActualHeight) throw new Exception("Module style or alignment mismatch");
+        if(SniMark.StrokeColor!=initial || SniMark.ActualWidth!=40 || SniMark.ActualHeight!=40) throw new Exception("Module style or alignment mismatch");
         var shot=new RenderTargetBitmap((int)Math.Ceiling(Root.ActualWidth*3),(int)Math.Ceiling(Root.ActualHeight*3),288,288,PixelFormats.Pbgra32);
         shot.Render(Root);
         var png=new PngBitmapEncoder();
@@ -144,7 +143,7 @@ public partial class DockWindow
             S.IconSize=size;
             S.AnimateIcons=hover;
             RefreshIndicator();
-            if(SniMark.Width!=18 || ModSni.MinWidth!=DownloadsButton.Width) throw new Exception("SNI size");
+            if(SniMark.Width!=40) throw new Exception("SNI size");
             ZoomSni(true);
             IconSmoke.Pump(210);
             if(Math.Abs(SniZoom.ScaleX-(hover && SystemParameters.ClientAreaAnimation ? 1.13 : 1))>.01)

@@ -48,6 +48,8 @@ public partial class DockWindow
     SettingsWindow _sniWindow;
     Action _refreshSni;
     Color? _iconTint;
+    double? _ping;
+    long _pingAt;
 
     void UpdateSni()
     {
@@ -78,6 +80,11 @@ public partial class DockWindow
         if(VM.TintBrush is SolidColorBrush tint) _iconTint=tint.Color;
         SniMark.Configure(S,state,report.Dashboard?.Recommendations??0,_primary,_accent,
             (ModSni.Foreground as SolidColorBrush)?.Color ?? _accent,_iconTint ?? _primary,SystemParameters.ClientAreaAnimation);
+        // Keep the last reading through a missed reply, but not after the match.
+        if (report.Game is {Received:>0, MeanRttMs: double ms}) { _ping=ms; _pingAt=Environment.TickCount64; }
+        else if (Environment.TickCount64-_pingAt>20000 || state==SniState.Disabled) _ping=null;
+        SniMark.ShowPing(_ping,S.SniColors);
+        SniLabel.Text=_ping.HasValue ? "PING" : "NET";
         if (!S.SignalRgbEnabled || !S.ZoneEdge || !_srgb.IsStreaming) SniMark.ApplyFrame(null,0);
     }
 
@@ -124,6 +131,8 @@ public partial class DockWindow
             panel.Children.Add(t); return t;
         }
         Text("Network Intelligence",18).FontWeight=FontWeights.SemiBold;
+        var lag=new LagPanel();
+        panel.Children.Add(lag);
         var profile=Text();
         var metrics=Text("",14);
         var graph=new System.Windows.Shapes.Polyline { Stroke=Brushes.Turquoise,StrokeThickness=2,
@@ -155,6 +164,7 @@ public partial class DockWindow
         refresh=sync=()=>{
             var o=options(); var r=read(); var d=r.Dashboard;
             var review=d?.Adapter;
+            lag.Show(r.Lag);
             profile.Text=$"{r.Status}   {r.App}   {d?.Traffic.Profile}\n{review?.Link ?? "Adapter unavailable"}";
             metrics.Text=$"ICMP {d?.Health?.ToString() ?? "--"}/100   {NetworkSession.Format(r.Sample)}";
             metrics.Foreground=new SolidColorBrush(SniDisplay.StatusColor(r,NetworkSession.Trial?.Busy==true));
