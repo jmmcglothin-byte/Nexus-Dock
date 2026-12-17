@@ -363,10 +363,10 @@ public partial class SettingsWindow
         Toggle("Auto-Tune decisions",draft.Tune,v=>draft=draft with {Tune=v});
         Toggle("Collect TCP path counters",draft.CollectTcp,v=>draft=draft with {CollectTcp=v},
             "With the administrator helper, enable temporary RTT counters on the selected process only. Leave existing counters in place.");
-        Locked(Toggle("Continuous verified TCP priority",draft.Continuous,v=>draft=draft with {Continuous=v},
-            "Renew for 60 seconds while fresh same-flow RTT measurements continue to show at least 10% improvement."),
+        Locked(Toggle("Continuous verified priority",draft.Continuous,v=>draft=draft with {Continuous=v},
+            "Renew for 60 seconds while fresh same-flow TCP RTT or UDP arrival variation measurements continue to show at least 10% improvement."),
             draft.OptimizationMode!=Optimization.Autonomous,"Requires Autonomous mode and approval for a named executable.");
-        Hint("Silent monitors without notifications or automatic changes. Interactive requests approval. Autonomous may trial TCP priority only for the authorized executable. Other apps still need approval.");
+        Hint("Silent monitors without notifications or automatic changes. Interactive requests approval. Autonomous may trial TCP and optionally UDP priority only for the authorized executable. Other apps still need approval.");
         if (string.IsNullOrEmpty(draft.AuthorizedApp) && PolicyTrial.SafeName(draft.Application))
             draft = draft with { AuthorizedApp = draft.Application };
         TextRow("Authorize for (example.exe)", draft.AuthorizedApp, v => draft = draft with { AuthorizedApp = v });
@@ -379,6 +379,8 @@ public partial class SettingsWindow
             "Saves executable names and target latency summaries on this PC.");
         Toggle("Analyze app UDP events", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
             "Uses Windows event tracing when permitted. Counts datagrams and shows the latest peer in memory. No packet contents or saved peers.");
+        Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
+            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three elevated arrival variation intervals. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
             "Top left of the primary screen for windowed and borderless apps.");
         if (advancedNetwork)
@@ -394,8 +396,10 @@ public partial class SettingsWindow
             if (draft.OptimizationMode == Optimization.Autonomous)
             {
                 if (!PolicyTrial.SafeName(draft.AuthorizedApp)) { result.Text = "Enter one .exe name for authorization."; return; }
+                if (draft.AutoUdp && !draft.TraceUdp) { result.Text = "Enable app UDP events or turn off automatic UDP priority."; return; }
+                string protocols = draft.AutoUdp ? "TCP or UDP" : "TCP";
                 string duration = draft.Continuous ? "renewable while beneficial until session end" : "up to 60 seconds per session";
-                if (MessageBox.Show(this, $"Allow automatic TCP DSCP 34 trials for all {draft.AuthorizedApp} processes, {duration}, including future sessions? No restart.",
+                if (MessageBox.Show(this, $"Allow automatic {protocols} DSCP 34 trials for all {draft.AuthorizedApp} processes, {duration}, including future sessions? No restart.",
                     "Authorize automatic priority", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             }
             else draft = draft with { AuthorizedApp = "" };

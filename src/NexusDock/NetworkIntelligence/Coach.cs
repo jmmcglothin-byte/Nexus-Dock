@@ -22,11 +22,13 @@ internal record PriorityProfile(string Executable, string Protocol, double Revie
     }
 }
 internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
-    string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null)
+    string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null,
+    double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0)
 {
     public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
     public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
         $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
+        (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)\n" : "") +
         $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
 }
 
@@ -106,6 +108,11 @@ internal sealed class Coach
     string key, decision = "", pending, lastReport, lastTrial = "";
     bool attempted, running, measuring, competition, warned, completed;
     int missing;
+    bool udpTrial;
+    string udpKey;
+    double udpRate, udpTotal;
+    int udpIntervals;
+    readonly Queue<double> udpBefore = new();
     double trialTotal;
     int trialCount;
     double sum;
@@ -142,7 +149,8 @@ internal sealed class Coach
             before.Count == 0 ? null : before.Average(), trialCount == 0 ? null : trialTotal / trialCount,
             issues.Count == 0 ? "No issues observed" : string.Join(" / ", issues),
             actions.Count == 0 ? "No adjustments" : string.Join(" / ", actions), competition, active.Profile,
-            trialCount, batches == 0 ? null : sum / batches);
+            trialCount, batches == 0 ? null : sum / batches,
+            udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -162,6 +170,9 @@ internal sealed class Coach
                 started = DateTimeOffset.UtcNow;
                 issues.Clear(); actions.Clear(); before.Clear(); during.Clear(); trend.Clear();
                 attempted = measuring = competition = warned = completed = false;
+                udpTotal = udpIntervals = 0;
+                udpTrial = false;
+                udpBefore.Clear();
                 missing = 0;
                 trialCount = 0;
                 trialTotal = 0;
@@ -202,17 +213,112 @@ internal sealed class Coach
                 issues.Add("Concurrent TCP activity");
                 Log("Possible contention. " + a.Competition, true);
             }
+            if (!running && !attempted) ObserveUdp(a);
             if (options.Tune) Evaluate(a);
             else decision = "Monitoring only. Auto-Tune is off.";
         }
-        var adapter = AdapterReview.Evaluate(audit,a,PriorityProfile.For(a,history).ReviewAtMs,before.Count);
+        var adapter = AdapterReview.Evaluate(audit,a,PriorityProfile.For(a,history).ReviewAtMs,before.Count,udpBefore.Count);
         return new Dashboard(a, adapter.Details, string.Join("\n", events.Reverse()), lastReport,
             (active == null ? "Waiting for a network application" : decision) + " " + history.Warning,
             pending, Score(sample), trend.ToArray(), trial?.Message, adapter);
     }
 
+    bool Comparable(UdpWindow w) => w?.Flow != null && w.Flow == udpKey &&
+        w.Rate > 0 && Math.Abs(w.Rate - udpRate) <= udpRate * .25;
+
+    void ObserveUdp(Activity a)
+    {
+        var w = a.Datagram;
+        if (!Comparable(w) || trial?.Busy == true || a.Udp == 0 || w.Variation < 12)
+        {
+            udpBefore.Clear();
+            udpKey = w?.Flow;
+            udpRate = w?.Rate ?? 0;
+        }
+        if (w?.Flow == null || w.Variation < 12 || a.Udp == 0 || trial?.Busy == true) return;
+        udpBefore.Enqueue(w.Variation);
+        if (udpBefore.Count > 3) udpBefore.Dequeue();
+        if (udpBefore.Count == 3 && issues.Add("Elevated UDP arrival variation"))
+            Log("UDP arrival variation sustained above 12 ms. Server pacing can contribute.");
+    }
+
+    void EvaluateUdp(Activity a)
+    {
+        pending = Approval = null;
+        before.Clear();
+        if (!running)
+        {
+            decision = $"UDP arrival variation baseline {udpBefore.Count}/3 elevated intervals";
+            if (udpBefore.Count < 3 || trial == null || trial.Busy) return;
+            lock (gate)
+            {
+                if (disabled) return;
+                attempted = true;
+                if (!trial.TryStart(a.App, "UDP"))
+                {
+                    decision = "UDP trial unavailable. " + trial.Message;
+                    Log(decision, false, true);
+                    return;
+                }
+                running = udpTrial = true;
+                decision = $"Requested UDP DSCP 34 for {a.App}. Baseline variation {udpBefore.Average():0.#} ms.";
+                Log(decision, false, true);
+            }
+            return;
+        }
+        if (!trial.Busy)
+        {
+            running = false;
+            decision = "UDP trial ended. " + trial.Message;
+            Log(decision, true, true);
+            return;
+        }
+        if (a.Udp == 0 || !Comparable(a.Datagram))
+        {
+            Rollback("UDP flow, rate or sample quality changed");
+            return;
+        }
+        if (!trial.Verified)
+        {
+            if (measuring) Rollback("UDP policy verification lost");
+            else decision = "Waiting for UDP policy verification";
+            return;
+        }
+        if (!measuring)
+        {
+            measuring = true;
+            decision = "UDP policy verified. Skipping transition interval.";
+            Log(decision, false, true);
+            return;
+        }
+        double baseline = udpBefore.Average();
+        udpTotal += a.Datagram.Variation;
+        udpIntervals++;
+        during.Add(a.Datagram.Variation);
+        if (during.Count > 5) during.RemoveAt(0);
+        double mean = during.Average();
+        decision = $"UDP arrival variation {baseline:0.#} → {mean:0.#} ms ({during.Count} intervals).";
+        if (a.Datagram.Variation > baseline * 1.25 || during.Count >= 3 && mean > baseline * .9)
+        {
+            Rollback("Insufficient improvement. " + decision);
+            return;
+        }
+        if (during.Count < 3) return;
+        if (options.Continuous) trial.Renew();
+        if (!completed) Log(decision + (options.Continuous ? " Renewing under review." : " Expires at 60 seconds."), true, true);
+        completed = true;
+    }
+
     void Evaluate(Activity a)
     {
+        if (udpTrial && !running) return;
+        if (udpTrial || (!running && !attempted && options.AutoUdp && options.TraceUdp &&
+            options.OptimizationMode == Optimization.Autonomous && PolicyTrial.SafeName(a.App) &&
+            a.App.Equals(options.AuthorizedApp, StringComparison.OrdinalIgnoreCase) && udpBefore.Count > 0))
+        {
+            EvaluateUdp(a);
+            return;
+        }
         if (running)
         {
             if (!trial.Busy)
@@ -276,6 +382,7 @@ internal sealed class Coach
             before.Clear();
             pending = Approval = null;
             decision = trial?.Busy == true ? trial.Message : a.Tcp == 0 ?
+                a.Datagram?.Flow != null ? "UDP timing available. No automatic trial indicated." :
                 "UDP binding only. No peer RTT available for validation." :
                 "No fresh Windows TCP RTT. Automatic changes withheld.";
             if (!warned) { Log(decision); warned = true; }

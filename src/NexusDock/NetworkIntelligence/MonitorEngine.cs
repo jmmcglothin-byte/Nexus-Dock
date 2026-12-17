@@ -10,7 +10,7 @@ namespace NexusDock.NetworkIntelligence;
 internal enum Monitoring { Off, Auto, AlwaysOn }
 internal sealed record Options(Monitoring Mode = Monitoring.Off, string Target = "1.1.1.1",
     string Application = "", bool Overlay = false, bool Learn = false, Optimization OptimizationMode = Optimization.Interactive,
-    string AuthorizedApp = "", bool TraceUdp = false, bool CollectTcp = false, bool Continuous = false, bool Tune = true)
+    string AuthorizedApp = "", bool TraceUdp = false, bool CollectTcp = false, bool Continuous = false, bool Tune = true, bool AutoUdp = false)
 {
     public bool Valid => Enum.IsDefined(Mode) && Enum.IsDefined(OptimizationMode) && Application != null && Application.Length <= 128
         && IPAddress.TryParse(Target, out var address) && address.ToString() == Target
@@ -145,13 +145,13 @@ internal sealed class MonitorEngine : IDisposable
                         }
                         token.ThrowIfCancellationRequested();
                         udp.Select(a.Pid);
-                        string elevated = null;
+                        var window = udp.ReadWindow();
                         if (options.TraceUdp && helper?.Pid == a.Pid && helper.Connected)
                         {
-                            try { elevated = await helper.Request("UDP"); }
-                            catch (Exception) { elevated = "Elevated UDP helper disconnected"; }
+                            try { window = System.Text.Json.JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing")); }
+                            catch (Exception) { window = new("Elevated UDP helper disconnected"); }
                         }
-                        a = a with { Details = a.Details + "\n" + udp.Summary(elevated) +
+                        a = a with { Datagram = window, Details = a.Details + "\n" + udp.Summary(window.Detail) +
                             (telemetry == "" ? "" : "\n" + telemetry) };
                         string advice = sample == null ? "" : advisor.Evaluate(a.App, sample, options.Learn);
                         var dashboard = coach.Update(a, sample, audit + "\n" +

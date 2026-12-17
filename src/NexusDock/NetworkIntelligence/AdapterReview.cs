@@ -15,7 +15,7 @@ internal record Advice(string Setting, string Current, string Proposed, string R
 }
 internal record AdapterReview(string Link, string Details, Advice[] Items, string Summary)
 {
-    public static AdapterReview Evaluate(string audit, Activity activity, double threshold, int samples)
+    public static AdapterReview Evaluate(string audit, Activity activity, double threshold, int samples, int udpSamples = 0)
     {
         var parts = audit.Split("---SNI---", 2);
         if (parts.Length != 2) return new("Unavailable", audit, Array.Empty<Advice>(), "Waiting for physical adapter data.");
@@ -35,9 +35,15 @@ internal record AdapterReview(string Link, string Details, Advice[] Items, strin
             var prop = settings.FirstOrDefault(p=>p.Key==key);
             if (string.IsNullOrEmpty(prop?.Value) || prop.Value==value || prop.Choices?.Contains(value)!=true) return;
             result.Add(new Advice(link.Name+" / "+prop.Name,prop.Value,value,reason,
-                samples>=3 ? "Moderate" : "Low",risk,RestartRequirement.Adapter));
+                Math.Max(samples,udpSamples)>=3 ? "Moderate" : "Low",risk,RestartRequirement.Adapter));
         }
-        if (activity.Tcp > 0 && activity.Rtt >= threshold && samples >= 3)
+        if (udpSamples >= 3 && activity.Datagram is { Flow: not null, Variation: >= 12 })
+        {
+            Suggest("*InterruptModeration", "Disabled",
+                "Sustained UDP arrival variation. Compare receive batching after play. Server pacing may also explain the variation.",
+                "More interrupts may increase CPU load and frame time.");
+        }
+        else if (activity.Tcp > 0 && activity.Rtt >= threshold && samples >= 3)
         {
             string reason = $"{activity.App} TCP RTT {activity.Rtt:0.#} ms exceeded the {threshold:0.#} ms review level. ";
             if (activity.Competition != "")

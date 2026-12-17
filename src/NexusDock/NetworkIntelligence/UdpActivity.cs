@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -9,6 +11,8 @@ using Microsoft.Diagnostics.Tracing.Session;
 namespace NexusDock.NetworkIntelligence;
 
 // Count metadata for one selected PID. No payload collection, packet injection or endpoint persistence.
+internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0);
+
 internal sealed class UdpActivity : IDisposable
 {
     static readonly Guid Provider = new("7dd42a49-5329-4832-8dfd-43d979153a88");
@@ -18,6 +22,26 @@ internal sealed class UdpActivity : IDisposable
     int pid, sent, received;
     long bytes, lastTime, lastOut, lastIn;
     string peer;
+    readonly Dictionary<string, Timing> flows = new();
+    sealed class Timing
+    {
+        public int Sends, Receives;
+        public double First, Last, Gap, Variation;
+        public long LastDelivery;
+        public bool Invalid;
+        public void Add(double time)
+        {
+            if (Receives++ == 0) First = time;
+            else
+            {
+                double delta = time - Last;
+                if (delta < 0 || delta > 500) Invalid = true;
+                if (Receives > 2) Variation += Math.Abs(delta - Gap);
+                Gap = delta;
+            }
+            Last = time;
+        }
+    }
     public string Status => status;
 
     public UdpActivity(bool enable)
@@ -35,7 +59,8 @@ internal sealed class UdpActivity : IDisposable
             source.Dynamic.All += e =>
             {
                 if (e.ProviderGuid != Provider || e.Version != 0 || (int)e.ID is not (42 or 43 or 58 or 59)) return;
-                if (e.EventDataLength is >= 20 and <= 128) Record((int)e.ID, e.EventData());
+                if (e.EventDataLength is >= 20 and <= 128) Record((int)e.ID, e.EventData(), e.TimeStampRelativeMSec,
+                        (DateTime.UtcNow - e.TimeStamp.ToUniversalTime()).TotalMilliseconds);
             };
             status = "UDP trace active";
             _ = Task.Factory.StartNew(() =>
@@ -62,9 +87,9 @@ internal sealed class UdpActivity : IDisposable
         }
     }
 
-    void Reset() { sent = received = 0; bytes = 0; peer = null; }
+    void Reset() { sent = received = 0; bytes = 0; peer = null; flows.Clear(); }
 
-    internal void Record(int id, ReadOnlySpan<byte> data)
+    internal void Record(int id, ReadOnlySpan<byte> data, double time = 0, double age = 0)
     {
         int size = id is 58 or 59 ? 16 : 4;
         if (id is not (42 or 43 or 58 or 59) || data.Length < 12 + size * 2) return;
@@ -78,17 +103,45 @@ internal sealed class UdpActivity : IDisposable
             var address = new IPAddress(data.Slice(8 + (outbound ? 0 : size), size));
             int port = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(8 + size * 2 + (outbound ? 0 : 2)));
             peer = new IPEndPoint(address, port).ToString();
+            int local = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(8 + size * 2 + (outbound ? 2 : 0)));
+            string key = local + "/" + peer;
+            if (!flows.TryGetValue(key, out var flow))
+            {
+                if (flows.Count >= 32) return;
+                flows[key] = flow = new Timing();
+            }
+            if (age is < -100 or > 2500) flow.Invalid = true;
+            if (outbound) flow.Sends++;
+            else
+            {
+                flow.LastDelivery = Environment.TickCount64 - (long)age;
+                flow.Add(time);
+            }
         }
     }
 
-    internal string Drain()
+    internal string Drain() => ReadWindow().Detail;
+
+    internal UdpWindow ReadWindow()
     {
         lock (gate)
         {
-            if (peer == null) return status;
+            if (peer == null) return new(status);
             var value = $"App UDP   {sent} sent   {received} received   {bytes} B   Latest peer {peer}";
+            var top = flows.OrderByDescending(x => x.Value.Receives).FirstOrDefault();
+            var t = top.Value;
+            UdpWindow result = new(value);
+            if (t is { Invalid:false, Sends: >= 5, Receives: >= 30 } && t.Receives >= received * .8 &&
+                Environment.TickCount64 - t.LastDelivery <= 2500 && t.Last - t.First is >= 1000 and <= 15000)
+            {
+                double variation = t.Variation / (t.Receives - 2);
+                double rate = 1000 * (t.Receives - 1) / (t.Last - t.First);
+                result = new(value + $"   Dominant flow {rate:0.#}/s in   Arrival variation {variation:0.#} ms (not RTT)",
+                    top.Key, variation, rate);
+            }
+            int sentCount = sent, receivedCount = received;
             Reset();
-            return value;
+            return result with { Sent = sentCount, Received = receivedCount };
         }
     }
 

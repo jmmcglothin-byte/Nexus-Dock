@@ -44,7 +44,7 @@ try {
     $next = 5
     $deadline = 60
     while ($clock.Elapsed.TotalSeconds -lt $deadline -and !$owner.HasExited -and !$stop.WaitOne(500)) {
-        if ($env:SD_PROTOCOL -eq 'TCP' -and $extend.WaitOne(0)) {
+        if ($extend.WaitOne(0)) {
             $deadline = $clock.Elapsed.TotalSeconds + 60
         }
         if ($clock.Elapsed.TotalSeconds -ge $next) {

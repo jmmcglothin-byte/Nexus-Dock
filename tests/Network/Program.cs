@@ -1,6 +1,16 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.FirstOrDefault() == "--observe-loopback")
+{
+    Environment.ExitCode = await GameObservation.Loopback(args.Contains("--elevate"));
+    return;
+}
+if (args.FirstOrDefault() == "--observe-game" && args.Length >= 2)
+{
+    Environment.ExitCode = await GameObservation.Run(args[1],args.Contains("--elevate"));
+    return;
+}
 if (args.Contains("--session-test")) { await SessionTest.Run(); return; }
 if (args.Contains("--path-test")) { await SessionTest.Run(true,args.Contains("--elevate")); return; }
 if (args.Contains("--field-test")) { await FieldTest.Run(args.Last(), args.Contains("--elevate")); return; }
@@ -158,6 +168,20 @@ using (var stats = new UdpActivity(false))
     v6[0]=42; v6[4]=80; v6[39]=1; v6[43]=53;
     stats.Record(59,v6);
     Check(stats.Drain().Contains("0 sent   1 received   80 B   Latest peer [::1]:53"),"UDP IPv6 receive metadata");
+    byte[] incoming = {42,0,0,0,64,0,0,0,127,0,0,1,192,0,2,1,2,0,1,187};
+    for (int i=0;i<50;i++)
+    {
+        stats.Record(42,v4);
+        stats.Record(43,incoming,30*i+8*(i%2));
+    }
+    Check(stats.ReadWindow() is { Variation:16, Rate: > 30, Flow:not null } &&
+        stats.ReadWindow().Flow==null,"UDP arrival variation and single-use drain");
+    for (int i=0;i<50;i++)
+    {
+        stats.Record(42,v4);
+        stats.Record(43,incoming,30*i,3000);
+    }
+    Check(stats.ReadWindow().Flow==null,"stale UDP batch excluded");
     stats.Record(42,v4);
     stats.Select(43);
     stats.Record(42,v4);
@@ -237,6 +261,44 @@ using(var counters=new WindowsActivity.TcpCounters(-1))
     counters.Visit("denied",5,false,b=>{changes++;return 0;});
     Check(changes==0,"existing and inaccessible counters untouched");
 }
+var udpOptions = settings with { AutoUdp=true, TraceUdp=true, Continuous=true };
+var stream = app with { Tcp=0, Udp=1, Rtt=null, Datagram=new UdpWindow("", "private-peer", 16, 40) };
+foreach (var blocked in new[]{ settings, udpOptions with {TraceUdp=false}, udpOptions with {AutoUdp=false},
+    udpOptions with {AuthorizedApp="other.exe"}, udpOptions with {OptimizationMode=Optimization.Interactive},
+    udpOptions with {Tune=false}, udpOptions with {OptimizationMode=Optimization.Silent} })
+{
+    fake=new FakeTrial();
+    coach=new Coach(blocked,fake,new SessionHistory(null),null);
+    for(int i=0;i<5;i++) coach.Update(stream,good,inventory);
+    Check(fake.Calls==0,"UDP authorization gate");
+}
+foreach (var changed in new UdpWindow[]{null, stream.Datagram with {Flow="different"},
+    stream.Datagram with {Rate=65}, stream.Datagram with {Variation=24}})
+{
+    fake=new FakeTrial();
+    var records=new SessionHistory(null);
+    coach=new Coach(udpOptions,fake,records,null);
+    for(int i=0;i<3;i++) view=coach.Update(stream,null,inventory);
+    Check(fake.Protocol=="UDP" && fake.Busy && view.Adapter.Items.Single().Proposed=="Disabled","sustained UDP evidence and adapter review");
+    coach.Update(stream,null,inventory);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=stream.Datagram with {Variation=10}},null,inventory);
+    Check(fake.Renewals==1,"UDP renewal after verified improvement only");
+    coach.Update(stream with {Datagram=changed},null,inventory);
+    Check(fake.Stops==1 && !fake.Busy,"UDP lost evidence or regression rollback");
+    coach.Finish();
+    Check(records.Rows.Single() is {Baseline:null, During:null, UdpBaseline:16, UdpIntervals:>=3} && coach.LastReport.Contains("UDP arrival variation") && !coach.LastReport.Contains("private-peer"),"UDP isolated from TCP history and peer redacted");
+}
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+for(int i=0;i<7;i++) coach.Update(stream,null,inventory);
+Check(fake.Stops==1 && fake.Renewals==0,"unchanged UDP timing rolls back");
+// An untreated Predecessor sample changed pacing mid-session. Replay against a fake policy.
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+foreach(var (rate,variation) in new[]{(13.1,18.2),(14.1,18.8),(14.4,18.3),(34.7,16.0),
+    (30.0,4.2),(30.2,6.3),(30.4,5.2),(30.0,3.5)})
+    coach.Update(stream with {Datagram=stream.Datagram with {Rate=rate,Variation=variation}},null,inventory);
+Check(fake.Calls==1 && fake.Stops==1 && fake.Renewals==0,"Predecessor pacing transition cannot validate priority");
 class FakeTrial : ITrial
 {
     public int Renewals;
@@ -246,6 +308,7 @@ class FakeTrial : ITrial
     public bool Verified => Busy && !Lost;
     public string Message => Busy ? "Testing" : "No active trial";
     public int Calls, Stops;
-    public bool TryStart(string app) { Calls++; return Busy=true; }
+    public string Protocol;
+    public bool TryStart(string app, string protocol = "TCP") { Protocol = protocol; Calls++; return Busy=true; }
     public void Stop() { Stops++; Busy=false; }
 }

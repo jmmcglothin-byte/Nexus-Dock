@@ -13,7 +13,7 @@ internal interface ITrial
     bool Busy { get; }
     bool Verified { get; }
     string Message { get; }
-    bool TryStart(string app);
+    bool TryStart(string app, string protocol = "TCP");
     void Renew();
     void Stop();
 }
@@ -49,7 +49,7 @@ internal sealed class PolicyTrial : ITrial
         Status = "No active trial";
         Recover();
     }
-    public bool TryStart(string app) => SafeName(app) && Environment.TickCount64 >= Interlocked.Read(ref retryAfter) && Start(app, "TCP");
+    public bool TryStart(string app, string protocol = "TCP") => protocol is "TCP" or "UDP" && SafeName(app) && Environment.TickCount64 >= Interlocked.Read(ref retryAfter) && Start(app, protocol);
     public volatile string Status = "No active trial";
     public PolicyTrial(string folder) => journal = Path.Combine(folder, "network-trial.id");
 

@@ -126,6 +126,7 @@ internal sealed class NetworkHelper : IDisposable
                         !cmd.StartsWith("Recover ",StringComparison.Ordinal)) return 5;
                     string reply;
                     if (cmd == "Hello") reply = (elevated ? "Elevated " : "Standard ") + app;
+                    else if (cmd == "Timing") reply = System.Text.Json.JsonSerializer.Serialize(udp.ReadWindow());
                     else if (cmd == "UDP") reply = udp.Drain();
                     else if (cmd == "Samples") reply = System.Text.Json.JsonSerializer.Serialize(counters.Snapshot);
                     else if (cmd == "Path")

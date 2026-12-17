@@ -16,7 +16,7 @@ internal record Flow(int Pid, string Local, string Remote, uint Count = 0, uint 
     public string Key => $"{Pid}/{Local}/{Remote}";
 }
 internal record Activity(string App, int Pid, string Profile, string Details, string Competition,
-    string FlowKey = "", double? Rtt = null, int Tcp = 0, int Udp = 0);
+    string FlowKey = "", double? Rtt = null, int Tcp = 0, int Udp = 0, UdpWindow Datagram = null);
 internal record RunningApplication(string Name, int Processes, int Tcp, int Udp)
 {
     public override string ToString() => Name + (Processes > 1 ? $"  ({Processes})" : "") +
