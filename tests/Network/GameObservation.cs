@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 // Passive, bounded field check. Never starts a game, policy, TCP counter or probe.
 internal static class GameObservation

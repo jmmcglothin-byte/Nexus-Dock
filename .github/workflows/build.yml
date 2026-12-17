@@ -89,7 +89,7 @@ jobs:
 
       - name: Publish single-file exe
         if: steps.dupe.outputs.skip != 'true'
-        run: dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish -p:InformationalVersion=${{ steps.ver.outputs.version }}-build.${{ github.run_number }}
+        run: dotnet publish src/SpectraDock/SpectraDock.csproj -c Release -o publish -p:InformationalVersion=${{ steps.ver.outputs.version }}-build.${{ github.run_number }}
 
       - name: Sign in to Azure with GitHub OIDC
         if: steps.dupe.outputs.skip != 'true' && vars.SPECTRADOCK_SIGNING == 'enabled'
@@ -127,7 +127,7 @@ jobs:
           Copy-Item publish/SpectraDock.exe dist/
           # The same exe under its old name, for copies from before the rename (their updater looks for NexusDock.exe).
           Copy-Item publish/SpectraDock.exe dist/NexusDock.exe
-          Copy-Item src/NexusDock/Plugin/NexusDock.js dist/
+          Copy-Item src/SpectraDock/Plugin/SpectraDock.js dist/NexusDock.js
           New-Item -ItemType Directory -Force -Path zipdir/SpectraDock | Out-Null
           Copy-Item dist/SpectraDock.exe, dist/NexusDock.js, "Read me first.txt" zipdir/SpectraDock/
           Compress-Archive -Path zipdir/SpectraDock -DestinationPath dist/SpectraDock.zip -Force

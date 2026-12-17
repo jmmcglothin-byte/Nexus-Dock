@@ -6,12 +6,12 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using NexusDock.Controls;
-using NexusDock.Models;
-using NexusDock.NetworkIntelligence;
-using NexusDock.Services;
+using SpectraDock.Controls;
+using SpectraDock.Models;
+using SpectraDock.NetworkIntelligence;
+using SpectraDock.Services;
 
-namespace NexusDock.Views;
+namespace SpectraDock.Views;
 
 internal sealed class FixtureApplication : App
 {

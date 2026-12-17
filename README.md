@@ -49,7 +49,7 @@ The plugin sends colors only to `127.0.0.1` (this PC).
 ## Build it yourself
 Install the .NET 8 SDK, then run:
 ```
-dotnet publish src/NexusDock/NexusDock.csproj -c Release -o publish
+dotnet publish src/SpectraDock/SpectraDock.csproj -c Release -o publish
 ```
 Every push to `main` also builds the exe on GitHub Actions and attaches it to a release.
 

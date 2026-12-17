@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 internal static class WanPractice
 {
@@ -115,7 +115,7 @@ internal static class WanPractice
                 if(w.Flow!=null) usable++;
                 bool busy=w.Flow!=null && w.Background.Kind!=TrafficLoad.Light;
                 if(busy) loaded++;
-                var a=new NexusDock.NetworkIntelligence.Activity(app,game.Id,"Practice UDP","","",Udp:w.Flow==null?0:1,Datagram:w);
+                var a=new SpectraDock.NetworkIntelligence.Activity(app,game.Id,"Practice UDP","","",Udp:w.Flow==null?0:1,Datagram:w);
                 // Leave room for both policy transitions and three windows on each side.
                 if(external && duration.Elapsed.TotalSeconds>80 && !policy.Busy) coach.Disable();
                 var view=coach.Update(a,sample,"");

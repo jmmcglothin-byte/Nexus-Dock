@@ -5,12 +5,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using NexusDock.NetworkIntelligence;
-using NexusDock.Models;
-using NexusDock.Controls;
-using NexusDock.Services;
+using SpectraDock.NetworkIntelligence;
+using SpectraDock.Models;
+using SpectraDock.Controls;
+using SpectraDock.Services;
 
-namespace NexusDock.Views;
+namespace SpectraDock.Views;
 
 internal static partial class NetworkSession
 {

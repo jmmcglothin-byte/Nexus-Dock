@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 // Test-only, local Ethernet IPv4 observation. Never save packets or print peer identifiers.
 internal sealed record GameHeaders(int Local, IPEndPoint Peer)

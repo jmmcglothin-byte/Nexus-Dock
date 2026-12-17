@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 internal static class HelperBenchmark
 {

@@ -10,7 +10,7 @@ internal static class LiveQos
         // A fresh random executable name does not match any game or existing app.
         string id = Guid.NewGuid().ToString("N");
         string folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "SpectraDockTest-" + id)).FullName;
-        var trial = new NexusDock.NetworkIntelligence.PolicyTrial(folder);
+        var trial = new SpectraDock.NetworkIntelligence.PolicyTrial(folder);
         if (!trial.TryStart("SpectraDockValidation" + id + ".exe"))
         {
             if(trial.Busy || trial.RecoveryPending || !trial.Permission.Contains("helper")) throw new Exception("Unexpected refusal");

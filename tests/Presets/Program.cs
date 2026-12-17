@@ -1,5 +1,5 @@
-using NexusDock.Models;
-using NexusDock.Services;
+using SpectraDock.Models;
+using SpectraDock.Services;
 
 var source = Settings.CreateDefault();
 source.PrimaryColor = "#DA8234";

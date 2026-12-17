@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 // Two on/off comparisons. Only the named benchmark host can request a policy.
 internal static class UdpComparison

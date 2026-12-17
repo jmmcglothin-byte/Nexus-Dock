@@ -6,9 +6,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="DashboardSmoke.cs;IconSmoke.cs" />
-    <EmbeddedResource Include="../../src/NexusDock/NetworkIntelligence/Trial.ps1" LogicalName="NetworkTrial" />
+    <EmbeddedResource Include="../../src/SpectraDock/NetworkIntelligence/Trial.ps1" LogicalName="NetworkTrial" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
-    <Compile Include="../../src/NexusDock/NetworkIntelligence/*.cs" />
-    <Compile Include="../../src/NexusDock/Services/RgbFrame.cs" />
+    <Compile Include="../../src/SpectraDock/NetworkIntelligence/*.cs" />
+    <Compile Include="../../src/SpectraDock/Services/RgbFrame.cs" />
   </ItemGroup>
 </Project>

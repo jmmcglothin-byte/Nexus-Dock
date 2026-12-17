@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$worker=[scriptblock]::Create((Get-Content "$PSScriptRoot/../../src/NexusDock/NetworkIntelligence/AdapterMaintenance.ps1" -Raw))
+$worker=[scriptblock]::Create((Get-Content "$PSScriptRoot/../../src/SpectraDock/NetworkIntelligence/AdapterMaintenance.ps1" -Raw))
 $original=$env:LOCALAPPDATA
 $env:LOCALAPPDATA=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $id=[guid]::NewGuid()

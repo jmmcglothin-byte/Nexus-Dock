@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/NexusDock/Models/Settings.cs" />
-    <Compile Include="../../src/NexusDock/Services/DockPreset.cs" />
+    <Compile Include="../../src/SpectraDock/Models/Settings.cs" />
+    <Compile Include="../../src/SpectraDock/Services/DockPreset.cs" />
   </ItemGroup>
 </Project>

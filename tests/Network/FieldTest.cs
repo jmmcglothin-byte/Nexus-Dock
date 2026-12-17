@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Threading.Channels;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 // Local observation only. No capture files, payload output, or synthetic WAN load.
 internal static class FieldTest
@@ -121,7 +121,7 @@ internal static class FieldTest
         async Task Step()
         {
             var rtt=await Echo(9);
-            var state=coach.Update(new NexusDock.NetworkIntelligence.Activity(Name,Environment.ProcessId,"Local queue","","Local backlog","echo",rtt,1),null,"");
+            var state=coach.Update(new SpectraDock.NetworkIntelligence.Activity(Name,Environment.ProcessId,"Local queue","","Local backlog","echo",rtt,1),null,"");
             Console.WriteLine($"Queued application echo {rtt:F2} ms. {state.Decision}");
         }
         try

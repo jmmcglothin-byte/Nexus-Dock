@@ -1,0 +1,208 @@
+using System;
+using System.Diagnostics;
+using System.Net;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SpectraDock.NetworkIntelligence;
+
+internal enum Monitoring { Off, Auto, AlwaysOn }
+internal sealed record Options(Monitoring Mode = Monitoring.Off, string Target = "1.1.1.1",
+    string Application = "", bool Overlay = false, bool Learn = false, Optimization OptimizationMode = Optimization.Interactive,
+    string AuthorizedApp = "", bool TraceUdp = false, bool CollectTcp = false, bool Continuous = false, bool Tune = true, bool AutoUdp = false)
+{
+    public bool Valid => Enum.IsDefined(Mode) && Enum.IsDefined(OptimizationMode) && Application != null && Application.Length <= 128
+        && IPAddress.TryParse(Target, out var address) && address.ToString() == Target
+        && !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any)
+        && !address.IsIPv6Multicast && (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+            || address.GetAddressBytes()[0] < 224);
+
+    public bool Active(string app) => Mode == Monitoring.AlwaysOn ||
+        (Mode == Monitoring.Auto && app.Length > 0 &&
+        (Application.Length == 0 || Application.Equals(app, StringComparison.OrdinalIgnoreCase)));
+
+    // Choosing a monitoring target never transfers another executable's QoS consent.
+    public Options Prioritize(string app)
+    {
+        bool reset = OptimizationMode == Optimization.Autonomous &&
+            !string.Equals(app, AuthorizedApp, StringComparison.OrdinalIgnoreCase);
+        return this with { Application = app, Mode = Mode == Monitoring.Off ? Monitoring.Auto : Mode,
+            AuthorizedApp = reset ? "" : AuthorizedApp,
+            OptimizationMode = reset ? Optimization.Interactive : OptimizationMode };
+    }
+}
+
+internal sealed record Report(string App, string Status, NetworkProbe.Sample Sample = null, string Advice = "", Dashboard Dashboard = null);
+
+internal sealed class MonitorEngine : IDisposable
+{
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+
+    static string Foreground()
+    {
+        GetWindowThreadProcessId(GetForegroundWindow(), out int pid);
+        if (pid <= 0 || pid == Environment.ProcessId) return "";
+        using var process = Process.GetProcessById(pid);
+        return process.ProcessName + ".exe";
+    }
+
+    readonly CancellationTokenSource stop = new();
+
+    readonly Coach coach;
+    readonly ITrial policy;
+    public volatile Report Latest = new("", "Off");
+    public void Approve(string key) { if (coach != null) coach.Approval = key; }
+    public Task Completion { get; } = Task.CompletedTask;
+    public string LastReport => coach?.LastReport;
+
+    public MonitorEngine(Options options, Func<string> detector = null, string history = null,
+        ITrial trial = null, string sessions = null, Action<string> notify = null)
+    {
+        if (!options.Valid) throw new ArgumentException("Invalid network settings");
+        if (options.Mode == Monitoring.Off) return;
+        Latest = new("", "Detecting running applications");
+        policy = trial;
+        var token = stop.Token;
+        coach = new Coach(options, trial, new SessionHistory(null), notify);
+        Completion = Task.Run(async () =>
+        {
+            var monitor = new WindowsActivity();
+            using var udp = new UdpActivity(options.TraceUdp && detector == null);
+            var advisor = new LocalAdvisor(options.Learn ? history : null);
+            var audit = "";
+            var tcp = detector == null ? WindowsActivity.TcpSettings(token) : Task.FromResult("");
+            var nextAudit = DateTime.MinValue;
+            var nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
+            var topology = "";
+            Peer selectedServer = null;
+            var target = new TargetTracker();
+            int serverPid = 0;
+            try
+            {
+                if (options.Learn) coach.LoadHistory(sessions);
+                while (!token.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (detector == null && DateTime.UtcNow >= nextAudit)
+                        {
+                            try
+                            {
+                                audit = WindowsActivity.Audit();
+                                string links = audit.Substring(audit.IndexOf('\n') + 1);
+                                if (tcp.IsCompleted && (DateTime.UtcNow >= nextDriverAudit || topology != "" && topology != links))
+                                {
+                                    tcp = WindowsActivity.TcpSettings(token);
+                                    nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
+                                }
+                                topology = links;
+                            }
+                            catch (Exception ex) { audit = "Audit unavailable. " + ex.Message; }
+                            nextAudit = DateTime.UtcNow.AddMinutes(1);
+                        }
+                        string preferred = options.OptimizationMode == Optimization.Autonomous &&
+                            PolicyTrial.SafeName(options.AuthorizedApp) ? options.AuthorizedApp : null;
+                        var helper = (policy as PolicyTrial)?.Helper;
+                        Flow[] snapshot = null;
+                        bool collectTcp=options.CollectTcp || helper?.SessionCounters==true;
+                        string telemetry = collectTcp ? "Enable the session helper for TCP path counters." : "";
+                        if (helper?.Connected == true)
+                        {
+                            try
+                            {
+                                if (collectTcp)
+                                {
+                                    telemetry = await helper.Request("Path");
+                                    snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                }
+                                else await helper.Request("State");
+                            }
+                            catch (Exception) { helper = null; }
+                        }
+                        else helper = null;
+                        Activity Capture(bool preview=false) => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground(),snapshot,helper?.Pid??0,preview) :
+                            new Activity(detector(), 1, "Test", "", "");
+                        var a = Capture(true);
+                        udp.Select(a.Pid);
+                        NetworkProbe.Sample sample = null;
+                        string failure = null;
+                        string gateway = null;
+                        NetworkProbe.Sample game=null, local=null;
+                        if (options.Active(a.App))
+                        {
+                            gateway = detector==null ? EndpointProbes.Gateway() : null;
+                            var gatewayProbe=EndpointProbes.Measure(gateway,token);
+                            var gameProbe=EndpointProbes.Measure(serverPid==a.Pid ? selectedServer?.Address : null,token);
+                            try { sample = await NetworkProbe.MeasureAsync(options.Target, 5, token); }
+                            catch (System.Net.NetworkInformation.PingException ex)
+                            {
+                                failure = "ICMP unavailable. " + ex.GetBaseException().Message;
+                            }
+                            game=await gameProbe;
+                            local=await gatewayProbe;
+                            if (detector == null)
+                            {
+                                if (collectTcp && helper != null)
+                                {
+                                    telemetry = await helper.Request("Path");
+                                    snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                }
+                                var fresh = Capture();
+                                if (fresh.Pid != a.Pid) sample = null;
+                                a = fresh;
+                            }
+                        }
+                        token.ThrowIfCancellationRequested();
+                        udp.Select(a.Pid);
+                        var window = udp.ReadWindow();
+                        if (helper?.Tracing==true && helper.Pid == a.Pid && helper.Connected)
+                        {
+                            try { window = System.Text.Json.JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing")); }
+                            catch (Exception) { window = new("Elevated UDP helper disconnected"); }
+                        }
+                        var next = target.Update(options.Active(a.App) ? a.Pid : 0, options.Active(a.App) ? window.Peers : null, Environment.TickCount64);
+                        if (next?.Remote!=selectedServer?.Remote || serverPid!=a.Pid) game=null;
+                        selectedServer=next;
+                        serverPid=a.Pid;
+                        string session=helper==null ? "No session helper" : "Administrator helper connected";
+                        string trace=window.TraceStatus ?? window.Detail;
+                        if(trace=="Per-app UDP tracing off") trace="off · enable endpoint discovery for this session";
+                        if(trace=="UDP trace active") trace="active · UDP and TCP telemetry permitted";
+                        string peers=window.Peers?.Length>0 ? string.Join("\n",window.Peers.Select(p=>p.ToString())) : "No remote ETW events in this window.";
+                        string discovery=$"{a.App}   PID {a.Pid}   {session}\nEndpoint discovery · ETW   {trace}\n"+
+                            EndpointProbes.Describe(next,game,options.Target,gateway,local,target.Quiet)+"\n"+peers;
+                        if (a.Rtt==null) telemetry+="\nTCP RTT unavailable. "+(a.Tcp==0 ? "No established TCP flow." :
+                            !collectTcp ? "TCP counters disabled." : "Waiting for a fresh same-flow RTT counter delta.");
+                        a = a with { Discovery=discovery, Datagram = window with { Gateway=local }, Details = a.Details + "\n" + udp.Summary(window.Detail) +
+                            (telemetry == "" ? "" : "\n" + telemetry) };
+                        string advice = sample == null ? "" : advisor.Evaluate(a.App, sample, options.Learn);
+                        var dashboard = coach.Update(a, sample, audit + "\n" +
+                            (tcp.IsCompletedSuccessfully ? tcp.Result : "Reading Windows TCP settings..."));
+                        Latest = new(a.App, failure ?? (sample == null ? "Auto paused" : "Monitoring"), sample,
+                            advice + " " + advisor.StorageWarning, dashboard);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                    catch (Exception ex)
+                    {
+                        policy?.Stop();
+                        Latest = new("", "Retrying - " + ex.GetBaseException().Message);
+                    }
+                    await Task.Delay(2000, token);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { Latest = new("", "Stopped - " + ex.Message); }
+            finally { coach.Finish(); }
+        });
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        coach?.Disable();
+        stop.Dispose();
+    }
+}

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 // Explicit single comparison for practice mode. No probes, load generation or renewals.
 internal static class PracticeTrial

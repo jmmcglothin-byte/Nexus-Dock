@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <StartupObject>NexusDock.Views.DashboardSmoke</StartupObject>
+    <StartupObject>SpectraDock.Views.DashboardSmoke</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)DashboardSmoke.cs" />

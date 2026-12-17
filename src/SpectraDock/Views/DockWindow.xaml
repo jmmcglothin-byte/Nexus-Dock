@@ -1,0 +1,279 @@
+<Window x:Class="SpectraDock.Views.DockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="clr-namespace:SpectraDock.Controls"
+        Title="SpectraDock"
+        WindowStyle="None" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
+        ShowActivated="False" Topmost="True" ShowInTaskbar="False" Background="Transparent" AllowDrop="True"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI Variable Display, Segoe UI" Foreground="#EAFFFB">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome GlassFrameThickness="-1" CaptionHeight="0" ResizeBorderThickness="0"
+                      CornerRadius="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <c:HorizontalVisibilityConverter x:Key="HorizVis" />
+        <FontFamily x:Key="Glyphs">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <Style x:Key="GlassButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#EAFFFB" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#33FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="FontFamily" Value="{StaticResource Glyphs}" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root">
+        <Border x:Name="TintLayer" Background="{Binding TintBrush}" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="8" />
+        <Border x:Name="GlassFinish" IsHitTestVisible="False" CornerRadius="8" />
+        <c:NeonBorder x:Name="NeonGlow" IsHitTestVisible="False" Thickness="3" Inset="1.5" Radius="8" Opacity="0.5">
+            <c:NeonBorder.Effect>
+                <BlurEffect x:Name="NeonBlur" Radius="4" KernelType="Gaussian" RenderingBias="Performance" />
+            </c:NeonBorder.Effect>
+        </c:NeonBorder>
+        <c:NeonBorder x:Name="NeonCore" IsHitTestVisible="False" Thickness="1.6" Inset="1" Radius="8" />
+
+        <StackPanel x:Name="MainStack" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Margin="10,8">
+
+            <!-- Gauges -->
+            <StackPanel x:Name="ModGauges" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border x:Name="CpuGauge" Tag="cpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Cpu.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Cpu.Value}" Text="{Binding Cpu.Text}"
+                                     RingBrush="{Binding Cpu.Brush}" IsAlert="{Binding Cpu.IsAlert}" />
+                        <TextBlock Text="CPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="GpuGauge" Tag="gpu" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Gpu.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Gpu.Value}" Text="{Binding Gpu.Text}"
+                                     RingBrush="{Binding Gpu.Brush}" IsAlert="{Binding Gpu.IsAlert}" />
+                        <TextBlock Text="GPU" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="RamGauge" Tag="ram" Margin="3" Background="Transparent" Cursor="Hand" ToolTip="{Binding Ram.Detail}">
+                    <StackPanel>
+                        <c:RingGauge Width="36" Height="36" Value="{Binding Ram.Value}" Text="{Binding Ram.Text}"
+                                     RingBrush="{Binding Ram.Brush}" IsAlert="{Binding Ram.IsAlert}" />
+                        <TextBlock Text="RAM" FontSize="10" Opacity="0.65" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- List tabs -->
+            <ItemsControl x:Name="TabsList" ItemsSource="{Binding Tabs}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button x:Name="TabButton" Style="{StaticResource ToolButton}" Content="{Binding Glyph}" ToolTip="{Binding Name}"
+                                Tag="{Binding}" Click="Tab_Click" PreviewMouseDown="Tab_MouseDown" />
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                <Setter TargetName="TabButton" Property="BorderBrush"
+                                        Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Setter TargetName="TabButton" Property="Foreground"
+                                        Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Setter TargetName="TabButton" Property="Background" Value="#1AFFD60A" />
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Apps -->
+            <Grid x:Name="ModApps" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="Drop apps here" Opacity="0.55" FontSize="12" Visibility="{Binding EmptyHint}"
+                           VerticalAlignment="Center" HorizontalAlignment="Center" Margin="16,0" />
+                <ItemsControl x:Name="AppsList" ItemsSource="{Binding Apps}"
+                              PreviewMouseMove="Apps_PreviewMouseMove" PreviewMouseLeftButtonUp="Apps_PreviewLeftUp" LostMouseCapture="Apps_LostCapture">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid x:Name="Slot" Width="{Binding DataContext.SlotSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  Height="{Binding DataContext.SlotHeight, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  Background="Transparent" Cursor="Hand" AllowDrop="True" ToolTip="{Binding Name}" ToolTipService.InitialShowDelay="1200" Tag="{Binding}"
+                                  PreviewMouseLeftButtonDown="App_PreviewLeftDown" MouseLeftButtonUp="App_LeftUp" MouseRightButtonUp="App_RightUp"
+                                  MouseEnter="App_MouseEnter" MouseLeave="App_MouseLeave"
+                                  DragOver="App_DragOver" Drop="App_Drop">
+                                <Grid.RenderTransform>
+                                    <TranslateTransform />
+                                </Grid.RenderTransform>
+                                <TextBlock Text="{Binding Name}" FontSize="10" Opacity="0.8" TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                                           VerticalAlignment="Bottom" Margin="2,0,2,7"
+                                           Visibility="{Binding DataContext.LabelVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                <Border x:Name="Tile" Margin="6,4,6,8" Background="#14FFFFFF" BorderBrush="#26FFFFFF" BorderThickness="1" VerticalAlignment="Top"
+                                        Height="{Binding DataContext.IconSize, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CornerRadius="{Binding DataContext.IconCorner, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <Image Source="{Binding Icon}" Margin="5" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Border>
+                                <Rectangle Height="3" RadiusX="1.5" RadiusY="1.5" VerticalAlignment="Bottom" Margin="14,0,14,2"
+                                           Fill="{Binding Underglow}" />
+                                <Rectangle x:Name="RunDot" RadiusX="1.5" RadiusY="1.5" Width="14" Height="3" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                         Margin="0,0,0,0" Visibility="Collapsed"
+                                         Fill="{Binding DataContext.PrimaryBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                    <Setter TargetName="RunDot" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <Trigger SourceName="Slot" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Tile" Property="BorderBrush"
+                                            Value="{Binding DataContext.AccentBrush, RelativeSource={RelativeSource AncestorType=Window}}" />
+                                    <Setter TargetName="Tile" Property="Background" Value="#22FFFFFF" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Grid>
+
+            <!-- Media -->
+            <StackPanel x:Name="ModMedia" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding MediaVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center" ToolTip="{Binding MediaTooltip}">
+                <TextBlock Text="{Binding MediaTitle}" MaxWidth="150" TextTrimming="CharacterEllipsis" FontSize="12"
+                           VerticalAlignment="Center" Margin="2,0,6,0" Visibility="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}, Converter={StaticResource HorizVis}}" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE892;" Click="MediaPrev_Click" ToolTip="Previous" />
+                <Button Style="{StaticResource ToolButton}" Content="{Binding PlayGlyph}" Click="MediaPlay_Click" ToolTip="Play/pause" />
+                <Button Style="{StaticResource ToolButton}" Content="&#xE893;" Click="MediaNext_Click" ToolTip="Next" />
+            </StackPanel>
+
+            <!-- Running apps (like the right side of the taskbar) -->
+            <StackPanel x:Name="ModRunning" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding RunningVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ItemsControl ItemsSource="{Binding RunningApps}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="30" Height="30" Margin="2" CornerRadius="8" Background="Transparent" Cursor="Hand"
+                                    ToolTip="{Binding Tip}" Tag="{Binding}" Opacity="{Binding Dim}"
+                                    MouseLeftButtonUp="Running_LeftUp" MouseRightButtonUp="Running_RightUp"
+                                    MouseEnter="Running_MouseEnter" MouseLeave="App_MouseLeave"
+                                    ToolTipService.InitialShowDelay="1200">
+                                <Image Source="{Binding Icon}" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="RunningMoreButton" Style="{StaticResource ToolButton}" Content="&#xE70E;" Click="RunningMore_Click"
+                        ToolTip="All running apps" />
+            </StackPanel>
+
+            <!-- Connections -->
+            <StackPanel x:Name="ModConnections" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding ConnectionsVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="WifiButton" Style="{StaticResource ToolButton}" Content="{Binding WifiGlyph}" Foreground="{Binding WifiBrush}"
+                        ToolTip="{Binding WifiTip}" Visibility="{Binding WifiVisibility}" Click="Wifi_Click" />
+                <Button x:Name="LanButton" Style="{StaticResource ToolButton}" Content="&#xE839;" Foreground="{Binding LanBrush}"
+                        ToolTip="{Binding LanTip}" Visibility="{Binding LanVisibility}" Click="Lan_Click" />
+                <Button x:Name="BtButton" Style="{StaticResource ToolButton}" Content="&#xE702;" Foreground="{Binding BtBrush}"
+                        ToolTip="{Binding BtTip}" Visibility="{Binding BtVisibility}" Click="Bt_Click" />
+            </StackPanel>
+
+            <!-- Downloads -->
+            <StackPanel x:Name="ModDownloads" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding DownloadsVisibility}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="DownloadsButton" Style="{StaticResource ToolButton}" Click="Downloads_Click"
+                        ToolTip="Downloads shelf" Visibility="{Binding DownloadsVisibility}">
+                    <Grid Width="26" Height="26">
+                        <TextBlock Text="&#xE896;" FontFamily="{StaticResource Glyphs}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border Visibility="{Binding DownloadsBadgeVisibility}" Background="{Binding AccentBrush}" CornerRadius="6"
+                                MinWidth="12" Height="12" Padding="3,0" HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <TextBlock Text="{Binding DownloadsBadge}" FontSize="8.5" FontFamily="Segoe UI" FontWeight="Bold"
+                                       Foreground="#0A1A1F" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                </Button>
+            </StackPanel>
+
+            <!-- Tools -->
+            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" MinWidth="30" MinHeight="30" Margin="2"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Click="Sni_Click" ToolTip="Network Intelligence" AutomationProperties.Name="Network Intelligence">
+                <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}">
+                    <c:SniIcon x:Name="SniMark" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin=".5,.5">
+                        <c:SniIcon.RenderTransform><ScaleTransform x:Name="SniZoom"/></c:SniIcon.RenderTransform>
+                    </c:SniIcon>
+                    <TextBlock x:Name="SniValues" FontSize="11" VerticalAlignment="Center" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                </StackPanel>
+            </Button>
+            <StackPanel x:Name="ModTools" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
+                        ToolTip="File Explorer (normal or as administrator)" />
+                <Button x:Name="CmdButton" Style="{StaticResource ToolButton}" Content="&#xE756;" Click="Cmd_Click"
+                        ToolTip="Command Prompt" Visibility="Collapsed" />
+                <Button x:Name="PowerShellButton" Style="{StaticResource ToolButton}" Click="PowerShell_Click"
+                        ToolTip="PowerShell" Visibility="Collapsed">
+                    <TextBlock Text="PS" FontFamily="Cascadia Mono, Consolas" FontWeight="Bold" FontSize="11.5" />
+                </Button>
+                <Button x:Name="TaskManagerButton" Style="{StaticResource ToolButton}" Content="&#xE9D9;" Click="TaskManager_Click"
+                        ToolTip="Task Manager" Visibility="{Binding TaskManagerVisibility}" />
+                <Button x:Name="NetworkIntelligenceButton" Style="{StaticResource ToolButton}" Content="&#xE968;"
+                        Click="NetworkIntelligence_Click" ToolTip="Network Intelligence" />
+                <Button x:Name="PcCareButton" Style="{StaticResource ToolButton}" Content="&#xE95E;" Click="PcCare_Click"
+                        ToolTip="PC care: clean junk, startup apps, repair Windows" />
+                <Button x:Name="AllAppsButton" Style="{StaticResource ToolButton}" Content="&#xE71D;" Click="AllApps_Click"
+                        ToolTip="All installed apps" />
+                <Button x:Name="AudioButton" Style="{StaticResource ToolButton}" Content="&#xE767;" Click="Audio_Click" MouseRightButtonUp="Audio_RightClick"
+                        ToolTip="Sound mixer: volumes and which device each app plays on. Right-click to switch the default device." Visibility="{Binding AudioVisibility}" />
+                <Button x:Name="RotateButton" Style="{StaticResource ToolButton}" Content="&#xE8AB;" Click="Orientation_Click" ToolTip="Switch horizontal / vertical" />
+                <Button x:Name="PowerButton" Style="{StaticResource ToolButton}" Content="&#xE7E8;" Click="Power_Click"
+                        ToolTip="Shut down, restart, sleep, lock or sign out" Visibility="{Binding PowerVisibility}" />
+                <Button x:Name="SettingsButton" Style="{StaticResource ToolButton}" Content="&#xE712;" Click="Settings_Click" ToolTip="Settings" />
+            </StackPanel>
+
+            <!-- Start -->
+            <StackPanel x:Name="ModStart" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" Visibility="{Binding StartVisibility}"
+                        VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Button x:Name="StartButton" Style="{StaticResource GlassButton}" Width="40" Height="40" Margin="2" Click="Start_Click" ToolTip="Start">
+                    <Canvas Width="18" Height="18">
+                        <Rectangle Canvas.Left="0" Canvas.Top="0" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="9.6" Canvas.Top="0" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="0" Canvas.Top="9.6" Width="8.4" Height="8.4" Fill="{Binding PrimaryBrush}" />
+                        <Rectangle Canvas.Left="9.6" Canvas.Top="9.6" Width="8.4" Height="8.4" Fill="{Binding AccentBrush}" />
+                    </Canvas>
+                </Button>
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

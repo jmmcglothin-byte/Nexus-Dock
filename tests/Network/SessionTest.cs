@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Security;
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 internal static class SessionTest
 {

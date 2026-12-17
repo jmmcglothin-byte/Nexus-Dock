@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$worker = [scriptblock]::Create((Get-Content "$PSScriptRoot/../../src/NexusDock/NetworkIntelligence/Trial.ps1" -Raw))
+$worker = [scriptblock]::Create((Get-Content "$PSScriptRoot/../../src/SpectraDock/NetworkIntelligence/Trial.ps1" -Raw))
 $env:SD_ID = [guid]::NewGuid().ToString('N')
 $env:SD_OWNER = $PID
 $env:SD_APP = 'example.exe'

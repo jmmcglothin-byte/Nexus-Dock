@@ -1,4 +1,4 @@
-using NexusDock.NetworkIntelligence;
+using SpectraDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
 if(args.SequenceEqual(new[]{"--local-echo"})) { await EndpointTest.Echo(); return; }
@@ -717,7 +717,7 @@ byte[] Frame(int edge,int under,int rings,int cols,int rows,int missing=0)
     new byte[]{78,88,68,2,(byte)edge,(byte)under,(byte)rings,(byte)cols,(byte)rows}.CopyTo(frame,0);
     return frame;
 }
-bool Fits(byte[] frame) => NexusDock.Services.RgbFrame.Fits(frame,15,255);
+bool Fits(byte[] frame) => SpectraDock.Services.RgbFrame.Fits(frame,15,255);
 Check(Fits(Frame(48,12,3,24,3)) && Fits(Frame(240,12,3,0,0)),"current and largest RGB frames accepted");
 Check(!Fits(Frame(250,12,3,0,0)) && !Fits(Frame(48,12,3,24,3,1)) && !Fits(Frame(48,0,0,24,3)) &&
     !Fits(Frame(48,12,3,200,200)),"oversized, truncated or mismatched RGB frames rejected");
