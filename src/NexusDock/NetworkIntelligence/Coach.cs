@@ -23,12 +23,13 @@ internal record PriorityProfile(string Executable, string Protocol, double Revie
 }
 internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
     string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null,
-    double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0)
+    double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0,
+    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive)
 {
     public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
     public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
         $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
-        (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)\n" : "") +
+        (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)   {UdpOutcome}\n" : "") +
         $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
 }
 
@@ -109,6 +110,8 @@ internal sealed class Coach
     bool attempted, running, measuring, competition, warned, completed;
     int missing;
     bool udpTrial;
+    UdpDecision udpDecision;
+    UdpOutcome udpOutcome;
     string udpKey;
     double udpRate, udpTotal;
     int udpIntervals;
@@ -150,7 +153,8 @@ internal sealed class Coach
             issues.Count == 0 ? "No issues observed" : string.Join(" / ", issues),
             actions.Count == 0 ? "No adjustments" : string.Join(" / ", actions), competition, active.Profile,
             trialCount, batches == 0 ? null : sum / batches,
-            udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals);
+            udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals,
+            udpTrial ? udpRate : 0, udpOutcome);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -172,6 +176,8 @@ internal sealed class Coach
                 attempted = measuring = competition = warned = completed = false;
                 udpTotal = udpIntervals = 0;
                 udpTrial = false;
+                udpOutcome = UdpOutcome.Inconclusive;
+                udpDecision = null;
                 udpBefore.Clear();
                 missing = 0;
                 trialCount = 0;
@@ -250,6 +256,14 @@ internal sealed class Coach
         {
             decision = $"UDP arrival variation baseline {udpBefore.Count}/3 elevated intervals";
             if (udpBefore.Count < 3 || trial == null || trial.Busy) return;
+            udpDecision = UdpDecision.Assess(udpBefore, options.Learn ? history.Rows : Array.Empty<SessionResult>(),
+                a.App, udpRate, DateTimeOffset.UtcNow);
+            if (udpDecision.Hold != null)
+            {
+                decision = udpDecision.Hold;
+                if (issues.Add(decision)) Log(decision);
+                return;
+            }
             lock (gate)
             {
                 if (disabled) return;
@@ -261,7 +275,7 @@ internal sealed class Coach
                     return;
                 }
                 running = udpTrial = true;
-                decision = $"Requested UDP DSCP 34 for {a.App}. Baseline variation {udpBefore.Average():0.#} ms.";
+                decision = $"Requested UDP DSCP 34 for {a.App}. Baseline variation {udpDecision.Baseline:0.#} ms. Required drop {udpDecision.RequiredDrop:0.#} ms.";
                 Log(decision, false, true);
             }
             return;
@@ -275,12 +289,13 @@ internal sealed class Coach
         }
         if (a.Udp == 0 || !Comparable(a.Datagram))
         {
+            udpOutcome = UdpOutcome.Inconclusive;
             Rollback("UDP flow, rate or sample quality changed");
             return;
         }
         if (!trial.Verified)
         {
-            if (measuring) Rollback("UDP policy verification lost");
+            if (measuring) { udpOutcome = UdpOutcome.Inconclusive; Rollback("UDP policy verification lost"); }
             else decision = "Waiting for UDP policy verification";
             return;
         }
@@ -291,19 +306,21 @@ internal sealed class Coach
             Log(decision, false, true);
             return;
         }
-        double baseline = udpBefore.Average();
+        double baseline = udpDecision.Baseline;
         udpTotal += a.Datagram.Variation;
         udpIntervals++;
         during.Add(a.Datagram.Variation);
         if (during.Count > 5) during.RemoveAt(0);
         double mean = during.Average();
         decision = $"UDP arrival variation {baseline:0.#} → {mean:0.#} ms ({during.Count} intervals).";
-        if (a.Datagram.Variation > baseline * 1.25 || during.Count >= 3 && mean > baseline * .9)
+        if (a.Datagram.Variation > baseline * 1.25 || during.Count >= 3 && !udpDecision.Improved(during))
         {
+            udpOutcome = UdpOutcome.Insufficient;
             Rollback("Insufficient improvement. " + decision);
             return;
         }
         if (during.Count < 3) return;
+        udpOutcome = UdpOutcome.LowerVariation;
         if (options.Continuous) trial.Renew();
         if (!completed) Log(decision + (options.Continuous ? " Renewing under review." : " Expires at 60 seconds."), true, true);
         completed = true;

@@ -380,7 +380,7 @@ public partial class SettingsWindow
         Toggle("Analyze app UDP events", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
             "Uses Windows event tracing when permitted. Counts datagrams and shows the latest peer in memory. No packet contents or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
-            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three elevated arrival variation intervals. Server pacing can affect this metric. It does not measure game latency or loss.");
+            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% and the baseline range. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
             "Top left of the primary screen for windowed and borderless apps.");
         if (advancedNetwork)

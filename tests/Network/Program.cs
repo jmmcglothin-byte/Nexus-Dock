@@ -1,6 +1,11 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.FirstOrDefault() == "--udp-comparison")
+{
+    Environment.ExitCode = await UdpComparison.Run(args[1],args.Contains("--elevate"));
+    return;
+}
 if (args.FirstOrDefault() == "--observe-loopback")
 {
     Environment.ExitCode = await GameObservation.Loopback(args.Contains("--elevate"));
@@ -299,6 +304,43 @@ foreach(var (rate,variation) in new[]{(13.1,18.2),(14.1,18.8),(14.4,18.3),(34.7,
     (30.0,4.2),(30.2,6.3),(30.4,5.2),(30.0,3.5)})
     coach.Update(stream with {Datagram=stream.Datagram with {Rate=rate,Variation=variation}},null,inventory);
 Check(fake.Calls==1 && fake.Stops==1 && fake.Renewals==0,"Predecessor pacing transition cannot validate priority");
+var now = DateTimeOffset.UtcNow;
+var observation = sessions.Rows.First() with { App=stream.App, Started=now.AddHours(-1), UdpBaseline=16,
+    UdpRate=40, UdpDuring=16, UdpIntervals=3, UdpOutcome=UdpOutcome.Insufficient };
+var stable = new double[]{16,16,16};
+var rule = UdpDecision.Assess(stable,Array.Empty<SessionResult>(),stream.App,40,now);
+Check(!rule.Improved(new(){4,16,16}) && rule.Improved(new(){14,14,15}),"one fast window cannot justify renewal");
+var noisy = UdpDecision.Assess(new double[]{14,16,18},Array.Empty<SessionResult>(),stream.App,40,now);
+Check(noisy.RequiredDrop==4 && !noisy.Improved(new(){13,13,13}) && noisy.Improved(new(){12,12,12}),"UDP improvement must clear baseline spread");
+foreach(var different in new[]{observation with {App="other.exe"},observation with {UdpRate=60},
+    observation with {UdpBaseline=25},observation with {Started=now.AddHours(-25)},
+    observation with {UdpOutcome=UdpOutcome.Inconclusive},observation with {UdpOutcome=UdpOutcome.LowerVariation},
+    observation with {UdpIntervals=2}})
+    Check(UdpDecision.Assess(stable,new[]{observation,observation,different},stream.App,40,now).Hold==null,
+        "UDP pause excludes unrelated, incomplete or successful evidence");
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+foreach(double variation in new[]{12,24,14})
+    view=coach.Update(stream with {Datagram=stream.Datagram with {Variation=variation}},null,inventory);
+Check(fake.Calls==0 && view.Decision.Contains("unstable"),"unstable baseline withholds trial");
+for(int i=0;i<3;i++) coach.Update(stream,null,inventory);
+Check(fake.Calls==1,"stable baseline releases hold");
+coach.Finish();
+var udpFile=Path.GetTempFileName();
+try
+{
+    File.WriteAllText(udpFile,"[]");
+    for(int pass=0;pass<5;pass++)
+    {
+        fake=new FakeTrial();
+        coach=new Coach(udpOptions with {Learn=pass!=4},fake,new SessionHistory(udpFile),null);
+        for(int i=0;i<7;i++) view=coach.Update(stream,null,inventory);
+        coach.Finish();
+        Check(pass==3 ? fake.Calls==0 && view.Decision.Contains("paused") : fake.Calls==1,
+            "persistent UDP retry control and learning opt-out "+pass);
+    }
+}
+finally {File.Delete(udpFile);}
 class FakeTrial : ITrial
 {
     public int Renewals;
