@@ -20,7 +20,7 @@ namespace SpectraDock.Services
     {
         public const string ServiceName = "SpectraDockSensors";
         /// <summary>Raise this when the helper itself changes. The dock then asks for approval once to update it.</summary>
-        public const int HelperVersion = 1;
+        public const int HelperVersion = 2;
         public const int Ok = 0, Failed = 1, NeedsAdmin = 5, NotPackaged = 6, Declined = 1223;
 
         private const string OldTask = "NexusDockSensors";
@@ -102,13 +102,13 @@ namespace SpectraDock.Services
                 Retry(() => File.Move(staged, Exe, true));
 
                 string command = "\"" + Exe + "\" --sensor-service";
-                int code = Sc("create", ServiceName, "binPath=", command, "start=", "demand", "DisplayName=", "SpectraDock temperature helper");
+                int code = Sc("create", ServiceName, "binPath=", command, "start=", "demand", "DisplayName=", "SpectraDock sensor and network helper");
                 if (code == 1073) // already exists
                     code = Sc("config", ServiceName, "binPath=", command, "start=", "demand", "obj=", "LocalSystem");
                 if (code != 0) throw new InvalidOperationException("The service could not be registered, code " + code);
                 code = Sc("sdset", ServiceName, Access);
                 if (code != 0) throw new InvalidOperationException("Service permissions could not be set, code " + code);
-                Sc("description", ServiceName, "Reads hardware temperatures for SpectraDock. Starts with the dock and stops after it closes.");
+                Sc("description", ServiceName, "Reads hardware temperatures and network timing for SpectraDock. Starts with the dock and stops after it closes.");
 
                 using (var key = Registry.LocalMachine.OpenSubKey(ServiceKey, true))
                 {

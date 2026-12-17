@@ -12,7 +12,7 @@ namespace SpectraDock.NetworkIntelligence;
 
 // One interactive launch, one target process. The dock owns the journal and never sends
 // scripts, paths, packet data, or arbitrary policy parameters across the pipe.
-internal sealed class NetworkHelper : IDisposable
+internal sealed class NetworkHelper : ITelemetry, IDisposable
 {
     [DllImport("kernel32.dll")] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int pid);
     [DllImport("kernel32.dll")] static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int pid);
@@ -20,8 +20,8 @@ internal sealed class NetworkHelper : IDisposable
     readonly StreamReader input;
     readonly StreamWriter output;
     readonly SemaphoreSlim serial = new(1);
-    public readonly int Pid;
-    public readonly string App;
+    public int Pid { get; }
+    public string App { get; }
     public bool Connected => pipe.IsConnected;
     public bool Elevated { get; private set; }
     public bool Tracing { get; private set; }

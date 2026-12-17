@@ -94,7 +94,7 @@ internal static partial class NetworkSession
         Stop();
         Current = options;
         engine = new MonitorEngine(options, history: Path.Combine(Log.Folder, "network-history.json"),
-            trial: Trial, sessions: Path.Combine(Log.Folder, "network-sessions.json"), notify: notify);
+            trial: Trial, sessions: Path.Combine(Log.Folder, "network-sessions.json"), notify: notify, diagnostics: Log.Info);
         if (options.Overlay && options.Mode != Monitoring.Off) timer.Start();
     }
 
@@ -152,7 +152,8 @@ internal static partial class NetworkSession
                 SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x080000A0);
             };
         }
-        ((TextBlock)overlay.Content).Text = "ICMP " + Current.Target + "    " + Format(report.Sample);
+        ((TextBlock)overlay.Content).Text = report.Game?.Received > 0 ?
+            $"Game server ping  {report.Game.MeanRttMs:0} ms" : "General ping (" + Current.Target + ")    " + Format(report.Sample);
         if (!overlay.IsVisible) overlay.Show();
     }
 }
@@ -213,7 +214,7 @@ public partial class SettingsWindow
         tune.Foreground = Mint;
         tune.BorderBrush = Mint;
         _root.Children.Add(tune);
-        Hint("Starts automatic detection, ICMP checks and local history for app names and performance. Priority changes require approval unless explicitly authorized.");
+        Hint("Starts automatic detection, game server discovery, ICMP checks and local history for app names and performance. Priority changes require approval unless explicitly authorized.");
         var decision = Hint("");
         decision.Foreground = Ui.Text;
         var approval = Ui.Button("Approve 60-second TCP priority trial");
@@ -228,7 +229,7 @@ public partial class SettingsWindow
             try { NetworkSession.Apply(next); Rebuild(); }
             catch (Exception ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
         }
-        tune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Auto, Learn = true, Tune = true });
+        tune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Auto, Learn = true, Tune = true, TraceUdp = true, CollectTcp = true });
         stopTune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Off, AuthorizedApp = "" });
         approval.Click += (_, _) =>
         {
@@ -373,7 +374,7 @@ public partial class SettingsWindow
         if(NetworkSession.Trial!=null)
         {
             Section("Optional administrator helper");
-            Hint(!advancedNetwork ? "Enable per-process UDP and TCP discovery, temporary TCP RTT counters and gameplay ICMP for this session. Windows will ask once. Priority trials still require authorization. Disconnect to stop tracing." : "Choose a priority app above. Windows will ask once. The helper can trace that process if endpoint tracing is enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
+            Hint(!advancedNetwork ? "Auto-Tune finds the game server by itself. This helper is only needed to try temporary priority. Windows asks each time. Priority trials still require authorization." : "Choose a priority app above. Windows will ask once. The helper can trace that process if endpoint tracing is enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
             var access = Ui.Button(advancedNetwork ? "Enable for this session" : "Enable automatic endpoint discovery");
             var disconnect = Ui.Button("Disconnect and roll back");
             _root.Children.Add(access);
@@ -427,7 +428,7 @@ public partial class SettingsWindow
         Toggle("Learn local baselines", draft.Learn, v => draft = draft with { Learn = v },
             "Saves executable names and target latency summaries on this PC.");
         Toggle("Trace UDP and TCP endpoints", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
-            "Uses Windows event tracing when permitted. Ranks active UDP peers and measures ICMP separately. No payloads or saved peers.");
+            "Uses the SpectraDock service, so no prompt is needed for each game. Ranks active UDP peers and measures ICMP separately. No payloads or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
             "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals, then removes it and measures again before reporting a benefit. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three steady ICMP intervals above it by at least 10 ms, 25% and three median absolute deviations. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },

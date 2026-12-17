@@ -79,13 +79,14 @@ internal sealed class UdpActivity : IDisposable
     }
     public string Status => status;
 
-    public UdpActivity(bool enable)
+    // A fixed name lets a restarted service reclaim a trace that an earlier crash left running.
+    public UdpActivity(bool enable, string name = null)
     {
         if (!enable) return;
         try
         {
-            var trace = new TraceEventSession("SpectraDock-UDP-" + Guid.NewGuid().ToString("N"),
-                TraceEventSessionOptions.Create | TraceEventSessionOptions.NoRestartOnCreate);
+            var trace = new TraceEventSession(name ?? "SpectraDock-UDP-" + Guid.NewGuid().ToString("N"),
+                TraceEventSessionOptions.Create | (name == null ? TraceEventSessionOptions.NoRestartOnCreate : 0));
             session = trace;
             trace.BufferSizeMB = 4;
             trace.StopOnDispose = true;

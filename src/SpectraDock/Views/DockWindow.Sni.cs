@@ -22,7 +22,7 @@ internal static class SniDisplay
         var s = r.Sample;
         var values = new[] {
             d?.Health is int score ? $"ICMP {score}/100" : "ICMP --",
-            s?.MeanRttMs is double latency ? $"Ping {latency:0} ms" : "Ping --",
+            r.Game is {Received:>0, MeanRttMs: double server} ? $"Game {server:0} ms" : s?.MeanRttMs is double latency ? $"Ping {latency:0} ms" : "Ping --",
             s?.MeanRttVariationMs is double jitter ? $"ICMP J {jitter:0.#} ms" : "ICMP J --",
             s == null ? "ICMP loss --" : $"ICMP loss {s.ProbeLossPercent:0}%",
             d?.Adapter?.Link ?? "Adapter --", r.App=="" ? "No app" : $"{r.App} {d?.Traffic.Profile}",

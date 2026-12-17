@@ -34,7 +34,43 @@ internal sealed record Options(Monitoring Mode = Monitoring.Off, string Target =
     }
 }
 
-internal sealed record Report(string App, string Status, NetworkProbe.Sample Sample = null, string Advice = "", Dashboard Dashboard = null);
+internal sealed record Report(string App, string Status, NetworkProbe.Sample Sample = null, string Advice = "", Dashboard Dashboard = null,
+    NetworkProbe.Sample Game = null);
+
+// One line a minute in the app's own log, so a match can be reviewed afterwards. Never includes addresses.
+internal sealed class MeasurementLog
+{
+    readonly Action<string> write;
+    long next;
+    int windows, traced, flows, targets, gameSent, gameReceived, generalSent, generalReceived;
+    double variation, gameRtt, generalRtt;
+    string app;
+    public MeasurementLog(Action<string> output) => write = output;
+    public void Add(Activity a, bool connected, string trace, Peer server, NetworkProbe.Sample game, NetworkProbe.Sample general, string session)
+    {
+        if (write == null || a.Pid <= 0) return;
+        long now = Environment.TickCount64;
+        if (app != a.App) { Clear(); app = a.App; next = now + 60000; }
+        windows++;
+        if (connected) traced++;
+        if (a.Datagram?.Flow != null) { flows++; variation += a.Datagram.Variation; }
+        if (server != null) targets++;
+        if (game != null) { gameSent += game.Sent; gameReceived += game.Received; gameRtt += (game.MeanRttMs ?? 0) * game.Received; }
+        if (general != null) { generalSent += general.Sent; generalReceived += general.Received; generalRtt += (general.MeanRttMs ?? 0) * general.Received; }
+        if (now < next) return;
+        static string Ping(int sent, int received, double sum) => received == 0 ? $"no replies ({sent} sent)" : $"{sum / received:0.#} ms ({received}/{sent})";
+        write($"Network: {app}, {windows} windows, traced {traced}, UDP flow {flows}" + (flows == 0 ? "" : $" (variation {variation / flows:0.#} ms)") +
+            $", server known {targets}, server ping {Ping(gameSent, gameReceived, gameRtt)}, general ping {Ping(generalSent, generalReceived, generalRtt)}" +
+            (a.Rtt is double rtt ? $", TCP RTT {rtt:0.#} ms" : "") + (connected ? $". Trace {trace}" : ". " + session));
+        Clear();
+        next = now + 60000;
+    }
+    void Clear()
+    {
+        windows = traced = flows = targets = gameSent = gameReceived = generalSent = generalReceived = 0;
+        variation = gameRtt = generalRtt = 0;
+    }
+}
 
 internal sealed class MonitorEngine : IDisposable
 {
@@ -59,7 +95,8 @@ internal sealed class MonitorEngine : IDisposable
     public string LastReport => coach?.LastReport;
 
     public MonitorEngine(Options options, Func<string> detector = null, string history = null,
-        ITrial trial = null, string sessions = null, Action<string> notify = null)
+        ITrial trial = null, string sessions = null, Action<string> notify = null,
+        Action<string> diagnostics = null)
     {
         if (!options.Valid) throw new ArgumentException("Invalid network settings");
         if (options.Mode == Monitoring.Off) return;
@@ -79,6 +116,8 @@ internal sealed class MonitorEngine : IDisposable
             var topology = "";
             Peer selectedServer = null;
             var target = new TargetTracker();
+            using var service = new TraceClient();
+            var summary = new MeasurementLog(diagnostics);
             int serverPid = 0;
             try
             {
@@ -105,7 +144,7 @@ internal sealed class MonitorEngine : IDisposable
                         }
                         string preferred = options.OptimizationMode == Optimization.Autonomous &&
                             PolicyTrial.SafeName(options.AuthorizedApp) ? options.AuthorizedApp : null;
-                        var helper = (policy as PolicyTrial)?.Helper;
+                        ITelemetry helper = (policy as PolicyTrial)?.Helper;
                         Flow[] snapshot = null;
                         bool collectTcp=options.CollectTcp || helper?.SessionCounters==true;
                         string telemetry = collectTcp ? "Enable the session helper for TCP path counters." : "";
@@ -126,6 +165,12 @@ internal sealed class MonitorEngine : IDisposable
                         Activity Capture(bool preview=false) => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground(),snapshot,helper?.Pid??0,preview) :
                             new Activity(detector(), 1, "Test", "", "");
                         var a = Capture(true);
+                        bool automatic = false;
+                        if (helper == null && detector == null && a.Pid > 0 && (options.TraceUdp || options.CollectTcp) && options.Active(a.App))
+                        {
+                            helper = await service.Follow(a.Pid, a.App, token);
+                            automatic = helper != null;
+                        }
                         udp.Select(a.Pid);
                         NetworkProbe.Sample sample = null;
                         string failure = null;
@@ -147,8 +192,12 @@ internal sealed class MonitorEngine : IDisposable
                             {
                                 if (collectTcp && helper != null)
                                 {
-                                    telemetry = await helper.Request("Path");
-                                    snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                    try
+                                    {
+                                        telemetry = await helper.Request("Path");
+                                        snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                    }
+                                    catch (Exception) { helper = null; snapshot = null; telemetry = "TCP path counters disconnected."; }
                                 }
                                 var fresh = Capture();
                                 if (fresh.Pid != a.Pid) sample = null;
@@ -161,13 +210,14 @@ internal sealed class MonitorEngine : IDisposable
                         if (helper?.Tracing==true && helper.Pid == a.Pid && helper.Connected)
                         {
                             try { window = System.Text.Json.JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing")); }
-                            catch (Exception) { window = new("Elevated UDP helper disconnected"); }
+                            catch (Exception) { window = new("Network tracing disconnected"); }
                         }
                         var next = target.Update(options.Active(a.App) ? a.Pid : 0, options.Active(a.App) ? window.Peers : null, Environment.TickCount64);
                         if (next?.Remote!=selectedServer?.Remote || serverPid!=a.Pid) game=null;
                         selectedServer=next;
                         serverPid=a.Pid;
-                        string session=helper==null ? "No session helper" : "Administrator helper connected";
+                        string session=helper==null ? options.TraceUdp ? "Automatic tracing unavailable. "+service.Problem : "Tracing off" :
+                            automatic ? "Automatic tracing" : "Administrator helper connected";
                         string trace=window.TraceStatus ?? window.Detail;
                         if(trace=="Per-app UDP tracing off") trace="off · enable endpoint discovery for this session";
                         if(trace=="UDP trace active") trace="active · UDP and TCP telemetry permitted";
@@ -182,7 +232,8 @@ internal sealed class MonitorEngine : IDisposable
                         var dashboard = coach.Update(a, sample, audit + "\n" +
                             (tcp.IsCompletedSuccessfully ? tcp.Result : "Reading Windows TCP settings..."));
                         Latest = new(a.App, failure ?? (sample == null ? "Auto paused" : "Monitoring"), sample,
-                            advice + " " + advisor.StorageWarning, dashboard);
+                            advice + " " + advisor.StorageWarning, dashboard, game);
+                        if (options.Active(a.App)) summary.Add(a, helper != null, trace, next, game, sample, session);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                     catch (Exception ex)

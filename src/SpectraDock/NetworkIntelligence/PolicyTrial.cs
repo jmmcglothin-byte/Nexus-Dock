@@ -42,21 +42,21 @@ internal sealed class PolicyTrial : ITrial
         try { ReadId(text); return false; }
         catch (Exception ex) when (ex is JsonException or InvalidDataException) { return true; }
     }
-    // Trial policies live in ActiveStore and end when Windows restarts. A damaged record from before
-    // the last start therefore guards nothing. Uptime includes Fast Startup, where policies may remain.
-    // A readable record is always verified through the administrator helper instead.
-    internal bool RetireDamagedRecord(DateTime startedUtc)
+    // Trial policies live in ActiveStore and end when Windows restarts, so a record from before the last
+    // start guards nothing. Uptime includes Fast Startup, where policies may remain. A readable record from
+    // this Windows session is always verified through the administrator helper.
+    internal bool RetireOldRecord(DateTime startedUtc)
     {
         try
         {
-            if (!File.Exists(journal) || !Unreadable(File.ReadAllText(journal))) return false;
+            if (!File.Exists(journal)) return false;
             if (File.GetLastWriteTimeUtc(journal) >= startedUtc.AddMinutes(-5))
             {
-                Status = DamagedRecord;
+                if (Unreadable(File.ReadAllText(journal))) Status = DamagedRecord;
                 return false;
             }
-            File.Move(journal, journal + ".damaged", true);
-            Status = "Damaged recovery record retired. Windows has restarted since, which ends temporary policies.";
+            File.Move(journal, journal + ".old", true);
+            Status = "Old recovery record cleared. Windows has restarted since, which ends temporary policies.";
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -99,7 +99,7 @@ internal sealed class PolicyTrial : ITrial
     public void Stop() => cancel = true;
     public void Recover()
     {
-        if (!RecoveryPending || RetireDamagedRecord(WindowsStartedUtc)) return;
+        if (!RecoveryPending || RetireOldRecord(WindowsStartedUtc)) return;
         if (Status != DamagedRecord) Start("", "Recover");
     }
     public async Task RetryCleanupAsync()
@@ -108,7 +108,7 @@ internal sealed class PolicyTrial : ITrial
         try
         {
             Status = "Checking journaled policy";
-            if (RetireDamagedRecord(WindowsStartedUtc) || Status == DamagedRecord) return;
+            if (RetireOldRecord(WindowsStartedUtc) || Status == DamagedRecord) return;
             var id = ReadId(File.ReadAllText(journal));
             using var me = Process.GetCurrentProcess();
             using var cleanup = await NetworkHelper.Launch(me.Id,me.ProcessName+".exe",false,cleanupOnly:true);

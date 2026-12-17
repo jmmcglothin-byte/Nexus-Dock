@@ -561,17 +561,17 @@ namespace SpectraDock.Views
             });
             SubSection("Sensors");
             _sensorStatus = Hint(_dock.SensorStatus);
-            Hint("CPU and GPU temperatures need admin rights, so a small helper reads them as a Windows service. Approve it once and Windows won't ask again. Only administrators can change the helper.");
-            var taskButton = Ui.Button(HelperInstall.Current ? "Temperature helper installed ✓" : HelperInstall.Installed ? "Update the temperature helper" : "Install the temperature helper");
+            Hint("CPU and GPU temperatures need admin rights, so a small Windows service reads them. It also finds your game's server for Network Intelligence. Approve it once and Windows won't ask again. Only administrators can change it.");
+            var taskButton = Ui.Button(HelperInstall.Current ? "SpectraDock service installed ✓" : HelperInstall.Installed ? "Update the SpectraDock service" : "Install the SpectraDock service");
             taskButton.HorizontalAlignment = HorizontalAlignment.Left;
             taskButton.Click += async (s, e) =>
             {
                 taskButton.IsEnabled = false;
                 int code = await System.Threading.Tasks.Task.Run(HelperInstall.RequestInstall);
                 taskButton.IsEnabled = true;
-                taskButton.Content = code == HelperInstall.Ok ? "Temperature helper installed ✓" :
+                taskButton.Content = code == HelperInstall.Ok ? "SpectraDock service installed ✓" :
                     code == HelperInstall.NotPackaged ? "Not available in a development build" :
-                    code == HelperInstall.Declined ? "Install the temperature helper (admin approval needed)" : "Couldn't set that up. Try again?";
+                    code == HelperInstall.Declined ? "Install the SpectraDock service (admin approval needed)" : "Couldn't set that up. Try again?";
             };
             _root.Children.Add(taskButton);
 

@@ -403,6 +403,7 @@ namespace SpectraDock.Services
                 }
                 int code = HelperInstall.RequestInstall();
                 Log.Info(code == HelperInstall.Declined ? "User declined the sensor helper prompt" : "Sensor helper install returned " + code);
+                if (code != HelperInstall.Ok && HelperInstall.Installed) HelperInstall.Start(); // the older one still reads temperatures
             }
             catch (Exception ex) { Log.Error("Could not start sensor helper", ex); }
         }
@@ -410,6 +411,8 @@ namespace SpectraDock.Services
         private void Loop()
         {
             bool launched = false;
+            // An older service may still be running and would answer; bring it up to date first.
+            if (HelperInstall.Packaged && HelperInstall.Installed && !HelperInstall.Current) { launched = true; LaunchHelper(); }
             while (!_stop)
             {
                 try

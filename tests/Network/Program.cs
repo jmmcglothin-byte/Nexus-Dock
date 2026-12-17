@@ -694,21 +694,33 @@ foreach(int silent in new[]{30000,60000})
     Check(tracker.Update(42,new[]{rival},8000).Address=="192.0.2.9","replacement accepted once the target stops");
 }
 
-// Damaged recovery records clear only when Windows has restarted since. Readable ones never clear this way.
+// Recovery records clear without a helper only when Windows has restarted since.
 var records2=Directory.CreateTempSubdirectory().FullName;
 try
 {
     string record=Path.Combine(records2,"network-trial.id");
     foreach(string text in new[]{"","{","null",Guid.NewGuid().ToString("N")})
     {
-        bool damaged=text.Length<32;
         File.WriteAllText(record,text);
         var guard=new PolicyTrial(records2);
-        Check(!guard.RetireDamagedRecord(DateTime.UtcNow.AddHours(-1)) && guard.RecoveryPending,"record from this Windows session kept");
-        Check(guard.RetireDamagedRecord(DateTime.UtcNow.AddHours(1))==damaged && guard.RecoveryPending!=damaged,"only a damaged record from before a restart is retired");
+        Check(!guard.RetireOldRecord(DateTime.UtcNow.AddHours(-1)) && guard.RecoveryPending,"record from this Windows session kept");
+        Check(guard.RetireOldRecord(DateTime.UtcNow.AddHours(1)) && !guard.RecoveryPending,"record from before a restart is cleared");
     }
 }
 finally { Directory.Delete(records2,true); }
+
+// Automatic tracing accepts only processes in the caller's own session.
+int here=System.Diagnostics.Process.GetCurrentProcess().SessionId;
+Check(TraceHost.Target(Environment.ProcessId.ToString(),Math.Max(1,here)+7)==0 && TraceHost.Target("4",here)==0 &&
+    TraceHost.Target("x",here)==0 && TraceHost.Target(Environment.ProcessId.ToString(),0)==0,"tracing limited to the caller's session");
+if(here>0) Check(TraceHost.Target(Environment.ProcessId.ToString(),here)==Environment.ProcessId,"own-session process accepted");
+
+// The match summary carries counts and timing, never addresses.
+string minute=null;
+var summary=new MeasurementLog(text=>minute=text);
+var played=new Activity("game.exe",42,"UDP","","",Udp:1,Datagram:new UdpWindow("","5000/192.0.2.7:7777",4,60));
+summary.Add(played,true,"active",new Peer("UDP","192.0.2.7",7777,10,10,1,60,3,"Likely gameplay",90),Probe(30),Probe(20),"");
+Check(minute==null,"summary waits a minute");
 
 // SignalRGB frames: header, then three bytes per LED.
 byte[] Frame(int edge,int under,int rings,int cols,int rows,int missing=0)
