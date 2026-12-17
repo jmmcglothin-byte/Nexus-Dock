@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- This repository uses SHA-256 object names (extensions.objectformat = sha256). The git reader in
+       Microsoft.Build.Tasks.Git (SourceLink) in the .NET 8 SDK rejects that extension and fails the build,
+       so skip its source-control queries and SourceLink for every project here. -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+
+</Project>
