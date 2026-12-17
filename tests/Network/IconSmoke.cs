@@ -56,7 +56,7 @@ internal static class IconSmoke
         QueryProcessCycleTime(process.Handle,out ulong cyclesBefore);
         var start=process.TotalProcessorTime;
         var clock=Stopwatch.StartNew();
-        double angle=icon.Angle;
+        double angle=icon.Phase;
         Pump(3200);
         var elapsed=clock.Elapsed.TotalMilliseconds;
         process.Refresh();
@@ -67,20 +67,20 @@ internal static class IconSmoke
         try {if(gpu.Length>0) utilization=gpu.Sum(engine=>engine.NextValue()).ToString("0.000")+"%"; }
         catch(Exception e) { Log(e.Message); }
         foreach(var engine in gpu) engine.Dispose();
-        Log($"{mode} CPU single-core {cpu:F2}% {(cyclesAfter-cyclesBefore)/elapsed/1000:F2}M cycles/s GPU 3D {utilization} private KiB {privateKb} managed KiB {heap/1024} angle {angle:F1} -> {icon.Angle:F1}");
+        Log($"{mode} CPU single-core {cpu:F2}% {(cyclesAfter-cyclesBefore)/elapsed/1000:F2}M cycles/s GPU 3D {utilization} private KiB {privateKb} managed KiB {heap/1024} phase ms {angle:F1} -> {icon.Phase:F1}");
     }
 
     internal static void Run()
     {
         File.WriteAllText(FileName,"");
         Log($"WPF tier {RenderCapability.Tier>>16}, game running {NetworkProbe.IsApplicationRunning("PredecessorClient-Win64-Shipping")}");
-        var s=new Settings { SniAnimate=true,SniLighting=true,SignalRgbEnabled=true,SniBadge=true };
+        var s=new Settings { SniAnimate=true,SignalRgbEnabled=true,SniBadge=true };
         var icon=new SniIcon {Width=42,Height=42};
         var host=new Window { Left=SystemParameters.VirtualScreenLeft-200, Top=0, ShowActivated=false,
             ShowInTaskbar=false,WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Width=48,Height=48,Content=icon };
         host.Show();
         Pump(100);
-        void State(SniState state,bool motion=true)=>icon.Configure(s,state,3,Colors.Coral,Colors.Gold,motion);
+        void State(SniState state,bool motion=true)=>icon.Configure(s,state,3,Colors.Coral,Colors.Gold,Colors.White,Colors.Black,motion);
         foreach(var state in Enum.GetValues<SniState>())
         {
             State(state);
@@ -102,32 +102,37 @@ internal static class IconSmoke
         Assert(!icon.BadgeVisible,"badge off");
         var frame=Enumerable.Range(0,48).Select(i=>Color.FromRgb((byte)i,(byte)(100+i),180)).ToArray();
         icon.ApplyFrame(frame,48);
-        Assert(Enumerable.Range(0,32).Select(icon.Channel).Distinct().Count()==32,"RGB channels");
-        icon.ApplyFrame(frame,48);
-        Assert(icon.Channel(0)==frame[0],"solid effect");
+        Assert(icon.LightColor==frame[0],"inherited edge light");
+        var stroke=icon.StrokeColor;
         Array.Reverse(frame);
         icon.ApplyFrame(frame,48);
-        Assert(icon.Channel(0)==frame[0],"dynamic effect");
+        Assert(icon.LightColor==frame[0] && icon.StrokeColor!=stroke,"dynamic edge");
         icon.ApplyFrame(null,0);
-        Assert(icon.Channel(0)==Colors.Coral && icon.Channel(24)==Colors.Gold,"theme fallback");
+        Assert(icon.LightColor==Colors.Coral,"theme fallback");
         icon.ApplyFrame(frame,26);
-        Assert(icon.Channel(0)==frame[0],"reconnect");
-        s.SignalRgbEnabled=false;
-        icon.Configure(s,SniState.Monitoring,0,Colors.Olive,Colors.Silver,true);
-        Assert(icon.Channel(0)==Colors.Olive && icon.Channel(25)==Colors.Silver,"theme change");
-        s.SniCustomColor=true; s.SniIllumination="#123456";
+        Assert(icon.LightColor==frame[0],"reconnect");
+        s.ZoneEdge=false;
         State(SniState.Monitoring);
-        Assert(icon.Channel(0)==Color.FromRgb(18,52,86),"custom");
-        Pump(180);
+        icon.ApplyFrame(frame,48);
+        Assert(icon.LightColor==Colors.Coral,"global lighting preference");
+        s.ZoneEdge=true;
+        s.SignalRgbEnabled=false;
+        icon.Configure(s,SniState.Monitoring,0,Colors.Olive,Colors.Silver,Colors.White,Colors.Black,true);
+        Assert(icon.LightColor==Colors.Olive,"theme change");
+        Pump(620);
+        Assert(icon.NodeOpacity(0)>icon.NodeOpacity(4),$"sequential pulse {icon.Phase} {icon.NodeOpacity(0)}/{icon.NodeOpacity(4)}");
         host.Hide();
-        Pump(120);
-        double frozen=icon.Angle;
-        Pump(170);
-        Assert(icon.Paused && Math.Abs(frozen-icon.Angle)<.1,"hidden pause");
+        Pump(350);
+        double frozen=icon.Phase;
+        var opacity=icon.NodeOpacity(1);
+        Pump(600);
+        // Pausing is dispatched at a composition tick. Bound drift to a single 24 Hz frame.
+        Assert(icon.Paused && !icon.IsVisible && Math.Abs(frozen-icon.Phase)<1000d/24 &&
+            Math.Abs(opacity-icon.NodeOpacity(1))<.03,$"hidden pause {icon.IsVisible}, {icon.Paused}, {frozen} -> {icon.Phase}");
         host.Show();
         Pump(650);
-        Log($"resume visible {icon.IsVisible} paused {icon.Paused} angle {frozen} -> {icon.Angle}");
-        Assert(!icon.Paused && Math.Abs(frozen-icon.Angle)>1,$"resume {icon.IsVisible} {icon.Paused} {frozen} -> {icon.Angle} {icon.ClockStatus}");
+        Log($"resume visible {icon.IsVisible} paused {icon.Paused} phase {frozen} -> {icon.Phase}");
+        Assert(!icon.Paused && Math.Abs(frozen-icon.Phase)>1,$"resume {icon.IsVisible} {icon.Paused} {frozen} -> {icon.Phase}");
         var live=Environment.GetEnvironmentVariable("SNI_LIVE_RGB");
         if(!string.IsNullOrEmpty(live))
         {
@@ -141,18 +146,16 @@ internal static class IconSmoke
                 receiver.AcceptFrame(packet);
                 receiver.CopyFrameTo(colors);
                 icon.ApplyFrame(colors,receiver.EdgeLeds);
-                Assert(receiver.IsStreaming && icon.Channel(0)==colors[0] &&
-                    icon.Channel(25)==colors[25*receiver.EdgeLeds/32],"live RGB");
+                Assert(receiver.IsStreaming && icon.LightColor==colors[0],"live RGB");
                 receiver.AcceptFrame(new byte[]{78,88,68,1,0});
                 Assert(!receiver.IsStreaming,"stop frame");
                 icon.ApplyFrame(null,0);
-                Assert(icon.Channel(0)==Colors.Coral,"stop fallback");
+                Assert(icon.LightColor==Colors.Coral,"stop fallback");
             }
             Log($"PASS live SignalRGB frame replay, protocol {receiver.Protocol}, edge channels {receiver.EdgeLeds}, stop and reconnect");
             s.SignalRgbEnabled=false;
         }
-        s.SniCustomColor=false;
-        icon.Configure(s,SniState.Monitoring,0,DockWindow.ParseColor(s.PrimaryColor,Colors.White),DockWindow.ParseColor(s.AccentColor,Colors.White),true);
+        icon.Configure(s,SniState.Monitoring,0,DockWindow.ParseColor(s.PrimaryColor,Colors.White),DockWindow.ParseColor(s.AccentColor,Colors.White),Colors.White,Colors.Black,true);
         icon.Width=icon.Height=48;
         Pump(200);
         var image=new RenderTargetBitmap(240,240,480,480,PixelFormats.Pbgra32);
@@ -161,12 +164,11 @@ internal static class IconSmoke
         png.Frames.Add(BitmapFrame.Create(image));
         using(var file=File.Create(Path.Combine(AppContext.BaseDirectory,"icon.png"))) png.Save(file);
         icon.Width=icon.Height=42;
-        Log("PASS all states, badge, themes, custom, reduced motion, legacy and current frames, reconnect, hide and resume");
-        s.SniCustomColor=false;
+        Log("PASS all states, badge, themes, global lighting preferences, reduced motion, legacy and current frames, reconnect, hide and resume");
         State(SniState.Monitoring,false);
         Measure("Static",icon);
         State(SniState.Monitoring);
-        Measure("Radar",icon);
+        Measure("Node sequence",icon);
         State(SniState.Optimizing);
         Measure("Pulses",icon);
         s.SignalRgbEnabled=true;
@@ -174,7 +176,7 @@ internal static class IconSmoke
         var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(33)};
         timer.Tick+=(_,_)=>{Array.Reverse(frame); icon.ApplyFrame(frame,48);};
         timer.Start();
-        Measure("RGB radar",icon);
+        Measure("RGB sequence",icon);
         timer.Stop();
         host.Close();
     }

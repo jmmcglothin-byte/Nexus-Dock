@@ -129,6 +129,7 @@ internal sealed class Coach
     double? quietVariation;
     BackgroundRate udpLoad;
     double udpRate, udpTotal;
+    double? udpMix;
     int udpIntervals;
     readonly Queue<double> udpBefore = new();
     double trialTotal;
@@ -276,7 +277,8 @@ internal sealed class Coach
     }
 
     bool Comparable(UdpWindow w) => w?.Flow != null && w.Flow == udpKey && udpLoad.ComparableForTrial(w.Background) &&
-        w.Rate > 0 && Math.Abs(w.Rate - udpRate) <= udpRate * .25;
+        w.Rate > 0 && Math.Abs(w.Rate - udpRate) <= udpRate * .25 &&
+        (udpLoad.Kind==TrafficLoad.Light || w.SimilarMix(udpMix));
 
     void ObserveUdp(Activity a)
     {
@@ -288,6 +290,7 @@ internal sealed class Coach
             udpLoad = w?.Background ?? default;
             udpKey = w?.Flow;
             udpRate = w?.Rate ?? 0;
+            udpMix = w?.SendsPerReceive;
         }
         if (w?.Flow == null || w.Variation < 12 || a.Udp == 0 || trial?.Busy == true) return;
         udpBefore.Enqueue(w.Variation);
@@ -354,7 +357,7 @@ internal sealed class Coach
             udpOutcome = UdpOutcome.Inconclusive;
             Rollback(a.Datagram?.Flow != null && !udpLoad.ComparableForTrial(a.Datagram.Background)
                 ? "Background traffic changed. UDP comparison inconclusive"
-                : "UDP flow, rate or sample quality changed");
+                : "UDP flow, send/receive mix, rate or sample quality changed");
             return;
         }
         if (loadedRtt.HasValue && !PressureMatches())

@@ -42,7 +42,7 @@ internal static class QueueComparison
             double variation=Enumerable.Range(2,times.Count-2).Average(i=>Math.Abs(times[i]-2*times[i-1]+times[i-2]));
             if(phase>=0) samples.Add(variation);
             var w=new UdpWindow("","loopback",variation,35000/(times.Last()-times.First()),
-                36,36,new BackgroundRate(backlog ? 500 : 0,0));
+                36,36,new BackgroundRate(backlog ? 500 : 0,0),SendsPerReceive:1);
             var view=coach.Update(new NexusDock.NetworkIntelligence.Activity("queue.exe",Environment.ProcessId,
                 "UDP","","",Udp:1,Datagram:w),new NetworkProbe.Sample(DateTimeOffset.UtcNow,"simulated",5,5,backlog?55:20,0),"");
             Console.WriteLine($"Loopback {phase+4} arrival variation {variation:F2} ms. {view.Decision}");

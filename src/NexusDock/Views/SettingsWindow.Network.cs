@@ -192,16 +192,7 @@ public partial class SettingsWindow
         Toggle("Recommendation badge",S.SniBadge,v=>{S.SniBadge=v;Changed();});
         Toggle("Network health feedback",S.SniColors,v=>{S.SniColors=v;Changed();},
             "Show a warning pattern for low probe health or sustained degradation. Probe health measures the configured ICMP target.");
-        Locked(Toggle("Synchronize with SignalRGB",S.SniLighting,v=>{S.SniLighting=v;Changed();Rebuild();}),
-            !S.SignalRgbEnabled,"Enable SignalRGB in Lighting first.");
-        bool sync=S.SignalRgbEnabled && S.SniLighting;
-        Group(sync,"SignalRGB supplies the colors. Disconnection restores the dock theme.",()=>
-        {
-            Toggle("Custom illumination",S.SniCustomColor,v=>{S.SniCustomColor=v;Changed();Rebuild();});
-            var color=ColorRow("Illumination color",()=>string.IsNullOrEmpty(S.SniIllumination)?S.PrimaryColor:S.SniIllumination,
-                v=>{S.SniIllumination=v;Changed();});
-            if(!sync) Locked(color,!S.SniCustomColor,"Enable custom illumination to override the dock theme.");
-        });
+        Hint("The icon follows dock appearance and the existing SignalRGB edge lighting.");
     }
 
     void PageNetwork(Func<Report> read = null, RunningApplication[] preview = null, Action<Options> applyPreview = null)

@@ -47,6 +47,7 @@ public partial class DockWindow
     Popup _sniPopup;
     SettingsWindow _sniWindow;
     Action _refreshSni;
+    Color? _iconTint;
 
     void UpdateSni()
     {
@@ -69,16 +70,15 @@ public partial class DockWindow
         SniValues.MaxWidth=vertical ? 110 : 340;
         SniValues.Visibility=S.SniDisplay=="Icon" || labels.Length==0 ? Visibility.Collapsed : Visibility.Visible;
         ModSni.ToolTip="Network Intelligence\n"+string.Join("\n",labels);
-        var color=S.SniColors ? SniDisplay.StatusColor(report,trial?.Busy==true) : _primary;
-        if (ModSni.Foreground is not SolidColorBrush old || old.Color!=color)
-            ModSni.Foreground=new SolidColorBrush(color);
+        SniValues.Foreground=VM.PrimaryBrush;
         var state=NetworkSession.Current.Mode==Monitoring.Off ? SniState.Disabled :
             trial?.RollingBack==true ? SniState.Rollback :
             report.Dashboard?.State is SniState.Success or SniState.Rollback ? report.Dashboard.State :
             trial?.Busy==true ? SniState.Optimizing : report.Dashboard?.State ?? SniState.Idle;
-        SniMark.Width=SniMark.Height=Math.Clamp(S.IconSize*.72,24,42);
-        SniMark.Configure(S,state,report.Dashboard?.Recommendations??0,_primary,_accent,SystemParameters.ClientAreaAnimation);
-        if (!S.SignalRgbEnabled || !_srgb.IsStreaming) SniMark.ApplyFrame(null,0);
+        if(VM.TintBrush is SolidColorBrush tint) _iconTint=tint.Color;
+        SniMark.Configure(S,state,report.Dashboard?.Recommendations??0,_primary,_accent,
+            (ModSni.Foreground as SolidColorBrush)?.Color ?? _accent,_iconTint ?? _primary,SystemParameters.ClientAreaAnimation);
+        if (!S.SignalRgbEnabled || !S.ZoneEdge || !_srgb.IsStreaming) SniMark.ApplyFrame(null,0);
     }
 
     void ZoomSni(bool over)

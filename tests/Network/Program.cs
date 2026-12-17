@@ -3,7 +3,7 @@ using NexusDock.NetworkIntelligence;
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
 if (args.FirstOrDefault()=="--wan-practice" && args.Contains("--elevate"))
 {
-    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"),args.Contains("--sustained-download"));
+    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"),args.Contains("--sustained-download"),args.Contains("--external-load"));
     return;
 }
 if (args.SequenceEqual(new[]{"--udp-withdrawal"})) { await QueueComparison.Run(true); return; }
@@ -197,7 +197,7 @@ using (var stats = new UdpActivity(false))
         stats.Record(42,v4);
         stats.Record(43,incoming,30*i+8*(i%2));
     }
-    Check(stats.ReadWindow() is { Variation:16, Rate: > 30, Flow:not null } &&
+    Check(stats.ReadWindow() is { Variation:16, Rate: > 30, Flow:not null, SendsPerReceive:1 } &&
         stats.ReadWindow().Flow==null,"UDP arrival variation and single-use drain");
     for (int i=0;i<50;i++)
     {
@@ -535,6 +535,22 @@ foreach (var outcome in new[]{"returns","persists","shift","interrupt"})
     Check(fake.Calls==1 && row.UdpOutcome==(outcome=="returns"?UdpOutcome.LowerVariation:UdpOutcome.Inconclusive) &&
         row.AfterIntervals==((outcome=="returns"||outcome=="persists")?3:0),"matched post-removal outcome "+outcome);
 }
+var matchedGame=pressureStream with {Datagram=pressureStream.Datagram with {SendsPerReceive=2}};
+foreach(bool afterRemoval in new[]{false,true})
+{
+    fake=new FakeTrial();
+    var rows=new SessionHistory(null);
+    coach=new Coach(udpOptions with {Continuous=false},fake,rows,null);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow},Probe(25),inventory);
+    for(int i=0;i<4;i++) coach.Update(matchedGame,Probe(45),inventory);
+    if(afterRemoval)
+        for(int i=0;i<4;i++) coach.Update(matchedGame with {Datagram=matchedGame.Datagram with {Variation=10}},Probe(45),inventory);
+    coach.Update(matchedGame with {Datagram=matchedGame.Datagram with {SendsPerReceive=1}},Probe(45),inventory);
+    coach.Finish();
+    Check(fake.Stops==1 && rows.Rows.Single() is {UdpOutcome:UdpOutcome.Inconclusive, AfterIntervals:0},
+        "game input cadence invalidates loaded trial or withdrawal");
+}
+Check(matchedGame.Datagram.SimilarMix(2.2) && !matchedGame.Datagram.SimilarMix(null),"matched game send/receive mix");
 class FakeTrial : ITrial
 {
     public int Renewals;

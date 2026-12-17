@@ -14,28 +14,30 @@ public sealed class SniIcon : Viewbox
 {
     readonly Canvas plate = new() { Width=100, Height=100 };
     readonly Canvas lights = new() { Width=100, Height=100 };
-    readonly Canvas ring = new(), radar = new();
-    readonly RotateTransform rotation = new(0,50,50);
+    readonly Polygon outline;
     readonly ScaleTransform spread = new(1,1,50,50);
     readonly Ellipse[] nodes = new Ellipse[6], pulses = new Ellipse[6];
     readonly TranslateTransform[] offsets = new TranslateTransform[6];
-    readonly SolidColorBrush[] channels = new SolidColorBrush[32];
+    readonly SolidColorBrush dark=new(), ink=new(), face=new(), core=new(), accent=new();
     readonly TextBlock counter = new() {FontSize=29,FontWeight=FontWeights.Bold,
-        Foreground=Brushes.Black,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+        TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
     readonly Border badge;
-    readonly Ellipse ripple;
+    readonly Polygon ripple;
     Storyboard clocks;
     SniState state;
-    bool moving, configured, streaming;
+    bool moving, configured, sync;
     int intensity, speed, count;
-    Color primary, accent;
+    Color primary, background, foreground, secondary;
+    Color? signal;
     internal SniState State => state;
     internal bool Animated => clocks!=null;
     internal bool BadgeVisible => badge.Visibility==Visibility.Visible;
-    internal double Angle => ((RotateTransform)radar.RenderTransform).Angle;
-    internal string ClockStatus => $"{clocks?.GetCurrentTime(this)} {clocks?.GetCurrentState(this)} {rotation.HasAnimatedProperties}";
+    internal double Phase => clocks?.GetCurrentTime(this)?.TotalMilliseconds ?? 0;
+    internal double NodeOpacity(int index) => nodes[index].Opacity;
     internal bool Paused => clocks!=null && clocks.GetIsPaused(this);
-    internal Color Channel(int i) => channels[i].Color;
+    internal Color LightColor => signal??primary;
+    internal Color StrokeColor => ink.Color;
+    internal Color CenterColor => core.Color;
 
     static Point Polar(double angle,double distance)
     {
@@ -52,65 +54,43 @@ public sealed class SniIcon : Viewbox
         return dot;
     }
 
-    static void Arc(Canvas parent,double from,double to,double radius,Brush brush,double width)
+    static Polygon Hex(double radius,Brush stroke,double width,Brush fill=null)
     {
-        var figure=new PathFigure {StartPoint=Polar(from,radius)};
-        figure.Segments.Add(new ArcSegment(Polar(to,radius),new Size(radius,radius),0,false,SweepDirection.Clockwise,true));
-        var geometry=new PathGeometry(new[]{figure});
-        geometry.Freeze();
-        parent.Children.Add(new Path {Data=geometry,Stroke=brush,StrokeThickness=width,
-            StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round});
+        var shape=new Polygon { Stroke=stroke,StrokeThickness=width,Fill=fill,StrokeLineJoin=PenLineJoin.Miter };
+        for(int i=0;i<6;i++) shape.Points.Add(Polar(i*60,radius));
+        return shape;
     }
 
     public SniIcon()
     {
         IsHitTestVisible=false;
         Child=plate;
-        for(int i=0;i<channels.Length;i++) channels[i]=new SolidColorBrush();
         var center=new Point(50,50);
-        var rim=Dot(plate,center,47,new LinearGradientBrush(
-            Color.FromArgb(180,46,46,46),Color.FromArgb(215,5,5,5),90));
-        rim.Stroke=new SolidColorBrush(Color.FromArgb(90,255,255,255));
-        rim.StrokeThickness=1.8;
-        Dot(plate,center,39,Brushes.Black).Opacity=.32;
         plate.Children.Add(lights);
-        lights.Children.Add(ring);
-        for(int i=0;i<12;i++) Arc(ring,i*30+5,i*30+25,45,channels[i],5);
-        lights.Children.Add(radar);
-        radar.RenderTransform=rotation;
-        for(int i=0;i<10;i++)
-        {
-            var wedge=new Polygon { Fill=channels[25],Opacity=.035+i*.033,
-                Points=new PointCollection {center,Polar(-80+i*8,40),Polar(-72+i*8,40)} };
-            radar.Children.Add(wedge);
-        }
-        radar.Children.Add(new Line {X1=50,Y1=50,X2=50,Y2=10,Stroke=channels[25],StrokeThickness=3});
+        outline=Hex(47.7,ink,3.8,face);
+        lights.Children.Add(outline);
+        lights.Children.Add(Hex(44.8,core,.9));
         for(int i=0;i<6;i++)
         {
-            var point=Polar(i*60,29);
-            var next=Polar((i+1)*60,29);
-            lights.Children.Add(new Line {X1=50,Y1=50,X2=point.X,Y2=point.Y,
-                Stroke=channels[18+i],StrokeThickness=3.7,Opacity=.8});
-            lights.Children.Add(new Line {X1=point.X,Y1=point.Y,X2=next.X,Y2=next.Y,
-                Stroke=channels[26+i],StrokeThickness=3.7,Opacity=.8});
+            var end=Polar(i*60,32.7);
+            lights.Children.Add(new Line { X1=50,Y1=50,X2=end.X,Y2=end.Y,
+                Stroke=ink,StrokeThickness=4.1 });
         }
         for(int i=0;i<6;i++)
         {
-            var point=Polar(i*60,29);
-            Dot(lights,point,9,Brushes.Black).Opacity=.8;
-            nodes[i]=Dot(lights,point,6.4,channels[12+i]);
-            pulses[i]=Dot(lights,center,4,channels[18+i]);
+            var point=Polar(i*60,32.7);
+            nodes[i]=Dot(lights,point,7.6,ink);
+            Dot(lights,point,3.2,face);
+            pulses[i]=Dot(lights,center,2.5,core);
             pulses[i].RenderTransform=offsets[i]=new TranslateTransform();
         }
-        Dot(lights,center,13,Brushes.Black);
-        Dot(lights,center,10,channels[24]);
-        Dot(lights,center,5,Brushes.Black).Opacity=.65;
-        ripple=Dot(lights,center,43,null);
-        ripple.Stroke=channels[24];
-        ripple.StrokeThickness=4;
+        Dot(lights,center,13.1,ink);
+        Dot(lights,center,9.1,core);
+        ripple=Hex(41,ink,2.3);
+        lights.Children.Add(ripple);
         ripple.RenderTransform=spread;
         badge=new Border { Child=counter,Width=38,Height=38,CornerRadius=new CornerRadius(19),
-            Background=channels[24],BorderBrush=Brushes.Black,BorderThickness=new Thickness(2),Visibility=Visibility.Collapsed };
+            Background=accent,BorderBrush=face,BorderThickness=new Thickness(2),Visibility=Visibility.Collapsed };
         Canvas.SetLeft(badge,61);
         Canvas.SetTop(badge,60);
         plate.Children.Add(badge);
@@ -125,39 +105,50 @@ public sealed class SniIcon : Viewbox
         if(show) clocks.Resume(this); else clocks.Pause(this);
     }
 
+    // A single inherited light drives the whole mark. Keep the line work legible
+    // against the dock foreground even when the selected light is very bright.
+    static double Luma(Color c) => (299*c.R+587*c.G+114*c.B)/1000;
+    static Color Blend(Color a, Color b, double mix) => Color.FromRgb(
+        (byte)Math.Round(a.R+(b.R-a.R)*mix),(byte)Math.Round(a.G+(b.G-a.G)*mix),
+        (byte)Math.Round(a.B+(b.B-a.B)*mix));
+
+    void Paint()
+    {
+        var light=signal??primary;
+        double span=Luma(light)-Luma(background);
+        double shade=span<=0 ? 0 : Math.Clamp((Luma(light)-Luma(foreground)*.44)/span,0,.85);
+        ink.Color=Blend(light,background,shade);
+        face.Color=foreground;
+        core.Color=Blend(light,foreground,.63);
+        accent.Color=signal??secondary;
+        dark.Color=background;
+        counter.Foreground=Luma(accent.Color)>Luma(foreground)*.55 ? dark : face;
+    }
+
     internal void ApplyFrame(Color[] frame,int leds)
     {
-        bool live=frame!=null && leds>0 && frame.Length>0;
-        if(!live && !streaming && configured && channels[0].Color==primary && channels[24].Color==accent) return;
-        streaming=live;
-        if(live) leds=Math.Min(leds,frame.Length);
-        for(int i=0;i<channels.Length;i++)
-        {
-            var c=live ? frame[i*leds/channels.Length] : i is 24 or 25 ? accent : primary;
-            if(channels[i].Color!=c) channels[i].Color=c;
-        }
-        if(count>0) UpdateContrast();
+        Color? next=sync && frame!=null && leds>0 && frame.Length>0 ? frame[0] : null;
+        if(signal==next) return;
+        signal=next;
+        Paint();
     }
 
-    void UpdateContrast()
+    internal void Configure(Settings s,SniState next,int tips,Color theme,Color secondaryColor,
+        Color dockForeground,Color dockBackground,bool motion)
     {
-        var c=channels[24].Color;
-        counter.Foreground=(c.R*299+c.G*587+c.B*114)>128000 ? Brushes.Black : Brushes.White;
-    }
-
-    internal void Configure(Settings s,SniState next,int tips,Color theme,Color secondary,bool motion)
-    {
-        bool sync=s.SignalRgbEnabled && s.SniLighting;
-        bool custom=!sync && s.SniCustomColor;
-        primary=custom ? Views.DockWindow.ParseColor(s.SniIllumination,theme) : theme;
-        accent=custom ? primary : secondary;
-        if(!sync || !streaming) ApplyFrame(null,0);
+        sync=s.SignalRgbEnabled && s.ZoneEdge;
+        if(!sync) signal=null;
+        primary=theme;
+        secondary=secondaryColor;
+        foreground=dockForeground;
+        background=dockBackground;
+        background.A=byte.MaxValue;
+        Paint();
         int n=s.SniBadge && next!=SniState.Disabled ? Math.Clamp(tips,0,9) : 0;
         if(n!=count)
         {
             count=n;
             counter.Text=n.ToString();
-            UpdateContrast();
             badge.Visibility=n>0 ? Visibility.Visible : Visibility.Collapsed;
         }
         if(!s.SniColors && next==SniState.Degraded) next=SniState.Monitoring;
@@ -178,13 +169,13 @@ public sealed class SniIcon : Viewbox
         clocks?.Remove(this);
         clocks=null;
         lights.Opacity=state==SniState.Disabled ? .35 : 1;
-        radar.Opacity=ripple.Opacity=0;
-        ring.Opacity=1;
+        ripple.Opacity=0;
+        outline.Opacity=1;
         foreach(var node in nodes) node.Opacity=1;
         foreach(var pulse in pulses) pulse.Opacity=0;
         if(!moving)
         {
-            if(state==SniState.Degraded) ring.Opacity=.45;
+            if(state==SniState.Degraded) outline.Opacity=.45;
             return;
         }
 
@@ -199,7 +190,7 @@ public sealed class SniIcon : Viewbox
                 animation.KeyFrames.Add(new LinearDoubleKeyFrame(values[i],KeyTime.FromPercent(i/(values.Length-1d))));
             if(target is Transform transform)
             {
-                UIElement element=transform==rotation ? radar : transform==spread ? ripple :
+                UIElement element=transform==spread ? ripple :
                     pulses[Array.IndexOf(offsets,(TranslateTransform)transform)];
                 Storyboard.SetTarget(animation,element);
                 Storyboard.SetTargetProperty(animation,new PropertyPath("(0).(1)",RenderTransformProperty,property));
@@ -211,28 +202,27 @@ public sealed class SniIcon : Viewbox
             }
             board.Children.Add(animation);
         }
-        if(state is SniState.Monitoring or SniState.Discovery or SniState.Analysis)
+        if(state is SniState.Monitoring or SniState.Analysis or SniState.Detected or SniState.Discovery)
         {
-            radar.Opacity=strength;
-            Track(rotation,RotateTransform.AngleProperty,state==SniState.Analysis ? 1.25 : 4,true,0,360);
-        }
-        if(state is SniState.Detected or SniState.Discovery)
-        {
+            double seconds=state switch { SniState.Analysis=>1.8, SniState.Discovery=>2.5,
+                SniState.Detected=>1.65, _=>4.2 };
             for(int i=0;i<6;i++)
             {
-                double dim=1-.65*strength;
-                double[] steps={dim,dim,dim,dim,dim,dim,dim,dim,dim};
+                double resting=1-.42*strength;
+                var steps=new double[9];
+                Array.Fill(steps,resting);
                 steps[i+1]=1;
                 steps[i+2]=1;
-                Track(nodes[i],OpacityProperty,2.1,state==SniState.Discovery,steps);
+                Track(nodes[i],OpacityProperty,seconds,state!=SniState.Detected,steps);
             }
+            if(state==SniState.Discovery) Track(outline,OpacityProperty,seconds,true,1,1-.22*strength,1);
         }
         if(state is SniState.Optimizing or SniState.Rollback)
         {
             bool forward=state==SniState.Optimizing;
             for(int i=0;i<6;i++)
             {
-                var point=Polar(i*60,29);
+                var point=Polar(i*60,32.7);
                 void Travel(DependencyProperty p,double distance) =>
                     Track(offsets[i],p,1.3,forward,forward?0:distance,forward?distance:0);
                 Travel(TranslateTransform.XProperty,point.X-50);
@@ -246,11 +236,11 @@ public sealed class SniIcon : Viewbox
             Track(spread,ScaleTransform.ScaleYProperty,1.15,false,.22,1);
             Track(ripple,OpacityProperty,1.15,false,0,strength,.6*strength,0);
         }
-        if(state==SniState.Idle) Track(lights,OpacityProperty,5,true,1,1-.48*strength,1);
-        if(state==SniState.Degraded) Track(ring,OpacityProperty,1.7,true,1,1-.78*strength,1);
+        if(state==SniState.Idle) Track(lights,OpacityProperty,5,true,1,1-.24*strength,1);
+        if(state==SniState.Degraded) Track(outline,OpacityProperty,1.7,true,1,1-.50*strength,1);
         if(state==SniState.Recommendation)
         {
-            double low=1-.75*strength;
+            double low=1-.35*strength;
             Track(lights,OpacityProperty,3.4,true,1,low,1,low,1,1,1,1,1,1,1);
         }
         clocks=board;

@@ -81,6 +81,43 @@ public partial class DockWindow
         InitializeComponent();
         InitModules();
     }
+    internal void CaptureSni()
+    {
+        DataContext=VM;
+        ShowActivated=false;
+        ShowInTaskbar=false;
+        Left=SystemParameters.VirtualScreenLeft-1600;
+        Top=0;
+        S.Tint=.85;
+        S.NeonMode="Solid";
+        foreach(var id in new[]{ModuleIds.Downloads,ModuleIds.Sni,ModuleIds.Tools,ModuleIds.Start})
+            MainStack.Children.Add(_frames[id]);
+        UpdateSeparators();
+        ApplyTint();
+        Show();
+        ApplyColors();
+        RefreshIndicator();
+        IconSmoke.Pump(250);
+        var initial=SniMark.StrokeColor;
+        var original=S.PrimaryColor;
+        S.PrimaryColor=S.AccentColor;
+        ApplyColors();
+        if(SniMark.StrokeColor==initial) throw new Exception("Live dock theme change failed");
+        S.PrimaryColor=original;
+        ApplyColors();
+        VM.LanBrush=VM.PrimaryBrush;
+        IconSmoke.Pump(200);
+        Root.UpdateLayout();
+        if(SniMark.StrokeColor!=initial || ModSni.ActualWidth!=ExplorerButton.ActualWidth ||
+            ModSni.ActualHeight!=ExplorerButton.ActualHeight) throw new Exception("Module style or alignment mismatch");
+        var shot=new RenderTargetBitmap((int)Math.Ceiling(Root.ActualWidth*3),(int)Math.Ceiling(Root.ActualHeight*3),288,288,PixelFormats.Pbgra32);
+        shot.Render(Root);
+        var png=new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(shot));
+        using(var file=File.Create(Path.Combine(AppContext.BaseDirectory,"dock.png"))) png.Save(file);
+        Close();
+    }
+
     internal void CheckModule()
     {
         var frame = _frames[ModuleIds.Sni];
@@ -105,7 +142,7 @@ public partial class DockWindow
             S.IconSize=size;
             S.AnimateIcons=hover;
             RefreshIndicator();
-            if(SniMark.Width!=(size==32 ? 24 : 42)) throw new Exception("SNI size");
+            if(SniMark.Width!=18 || ModSni.MinWidth!=DownloadsButton.Width) throw new Exception("SNI size");
             ZoomSni(true);
             IconSmoke.Pump(210);
             if(Math.Abs(SniZoom.ScaleX-(hover && SystemParameters.ClientAreaAnimation ? 1.13 : 1))>.01)
@@ -145,6 +182,8 @@ internal static class DashboardSmoke
             live.Verify(640,"live");
             var dock = new DockWindow();
             dock.CheckModule();
+            var preview=new DockWindow();
+            preview.CaptureSni();
             IconSmoke.Run();
             var standalone=new SettingsWindow(dock,true,true);
             standalone.ShowNetwork(false);

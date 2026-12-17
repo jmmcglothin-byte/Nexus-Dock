@@ -112,9 +112,6 @@ namespace NexusDock.Models
         public int SniIntensity { get; set; } = 75;
         public int SniSpeed { get; set; } = 100;
         public bool SniBadge { get; set; }
-        public bool SniCustomColor { get; set; }
-        public string SniIllumination { get; set; } = "";
-        public bool SniLighting { get; set; }
         public bool ShowCmd { get; set; } = false;
         public bool ShowPowerShell { get; set; } = false;
         public string CmdOpenAs { get; set; } = "Ask";

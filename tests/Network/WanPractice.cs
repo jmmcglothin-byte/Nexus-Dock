@@ -49,8 +49,9 @@ internal static class WanPractice
         finally {Console.WriteLine($"Download body {bytes} bytes over {clock.Elapsed.TotalSeconds:F2} s");}
     }
 
-    public static async Task<int> Run(bool allow,bool download,bool sustained)
+    public static async Task<int> Run(bool allow,bool download,bool sustained,bool external)
     {
+        if (external && (download || sustained)) throw new ArgumentException("External observation cannot generate load.");
         using var game=Process.GetProcessesByName(Name).Single();
         const string app=Name+".exe";
         var folder=Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory,"wan-practice"));
@@ -62,7 +63,7 @@ internal static class WanPractice
         var options=new Options(Monitoring.Auto,Application:app,OptimizationMode:Optimization.Autonomous,
             AuthorizedApp:app,TraceUdp:true,Tune:allow,AutoUdp:allow);
         var coach=new Coach(options,policy,history,Console.WriteLine) {RequireTransfer=true};
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(sustained?150:100));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(external?165:sustained?150:100));
         using var loadLimit=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         Task transfer=null;
         string selected=null;
@@ -76,10 +77,12 @@ internal static class WanPractice
                 Console.WriteLine("Download stopped by latency guard.");
             }
         }
-        int usable=0, loaded=0, paired=0;
+        int usable=0, loaded=0, paired=0, steady=0, affected=0, streak=0, longest=0;
+        bool baselineReady=false;
+        var duration=Stopwatch.StartNew();
         try
         {
-            for(int i=1;i<=(sustained?27:18);i++)
+            for(int i=1;i<=(external?30:sustained?27:18) && (!external || duration.Elapsed.TotalSeconds<120);i++)
             {
                 var wait=Task.Delay(4000,limit.Token);
                 var sample=await NetworkProbe.MeasureAsync(options.Target,5,limit.Token,Guard);
@@ -95,9 +98,21 @@ internal static class WanPractice
                 bool busy=w.Flow!=null && w.Background.Kind!=TrafficLoad.Light;
                 if(busy) loaded++;
                 var a=new NexusDock.NetworkIntelligence.Activity(app,game.Id,"Practice UDP","","",Udp:w.Flow==null?0:1,Datagram:w);
+                // Leave room for both policy transitions and three windows on each side.
+                if(external && duration.Elapsed.TotalSeconds>80 && !policy.Busy) coach.Disable();
                 var view=coach.Update(a,sample,"");
                 var path=coach.ProbePath;
                 if(path.Sustained) paired++;
+                if(path.StablePressure) steady++;
+                if(path.StablePressure && w.Variation>=12) affected++;
+                streak=busy ? streak+1 : 0;
+                longest=Math.Max(longest,streak);
+                if(external && !baselineReady && !busy && w.Rate>=20 && w.Flow!=null &&
+                    path.Reference.HasValue && path.Current.HasValue)
+                {
+                    baselineReady=true;
+                    Console.WriteLine("BASELINE READY. Start the external transfer.");
+                }
                 if((download || sustained) && transfer==null && i<=9 && !busy && w.Rate>=20 && w.Flow!=null &&
                     path.Reference is >0 and <100 && path.Current.HasValue && !StopForDelay(path.Reference.Value,(long)path.Current.Value))
                 {
@@ -124,6 +139,9 @@ internal static class WanPractice
             if(policy.RecoveryPending) throw new IOException("Check pending practice journal");
         }
         Console.WriteLine($"Usable {usable}, loaded {loaded}, sustained probe delay {paired}. "+coach.LastReport);
-        return usable<3?2:paired==0?3:0;
+        Console.WriteLine($"Longest loaded run {longest} windows, stable delay {steady}, coincident elevated UDP {affected}");
+        if(!external) return usable<3?2:paired==0?3:0;
+        var row=history.Rows.SingleOrDefault();
+        return usable<3 || !baselineReady ? 2 : steady==0 ? 3 : row?.AfterIntervals==3 ? 0 : 4;
     }
 }

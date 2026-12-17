@@ -400,6 +400,7 @@ namespace NexusDock.Views
             NeonGlow.Visibility = NeonCore.Visibility = neonOn ? Visibility.Visible : Visibility.Collapsed;
             ApplyColors();
             ApplyStyle();
+            if (ModSni.IsVisible) RefreshIndicator();
 
             _taskbar.Apply(S.AutoHideTaskbar, S.KeepTaskbarHidden);
             _game.SetEnabled(S.GameModeEnabled);
@@ -451,6 +452,7 @@ namespace NexusDock.Views
             }
             VM.PrimaryBrush = Frozen(_primary);
             VM.AccentBrush = Frozen(_accent);
+            if (ModSni.IsVisible) RefreshIndicator();
             _lightsWereStreaming = true; // force a repaint of the default light colors
             _neonStaticPainted = false;
             RenderLights();
@@ -2059,8 +2061,7 @@ namespace NexusDock.Views
             bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
             if (streaming) _srgb.CopyFrameTo(_rgbFrame);
             Color[] frame = streaming ? _rgbFrame : null;
-            if (S.SniLighting && ModSni.IsVisible)
-                SniMark.ApplyFrame(frame,_srgb.EdgeLeds);
+            if (ModSni.IsVisible) SniMark.ApplyFrame(S.ZoneEdge ? frame : null,_srgb.EdgeLeds);
             RenderNeon(streaming, frame);
             RenderFrost(streaming, frame);
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults

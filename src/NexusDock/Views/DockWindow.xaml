@@ -227,10 +227,10 @@
             </StackPanel>
 
             <!-- Tools -->
-            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" Padding="5,2" Margin="2"
-                    Click="Sni_Click" ToolTip="Network Intelligence" AutomationProperties.Name="Network Intelligence">
+            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" MinWidth="30" MinHeight="30" Margin="2"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Click="Sni_Click" ToolTip="Network Intelligence" AutomationProperties.Name="Network Intelligence">
                 <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}">
-                    <c:SniIcon x:Name="SniMark" Width="30" Height="30" RenderTransformOrigin=".5,.5">
+                    <c:SniIcon x:Name="SniMark" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin=".5,.5">
                         <c:SniIcon.RenderTransform><ScaleTransform x:Name="SniZoom"/></c:SniIcon.RenderTransform>
                     </c:SniIcon>
                     <TextBlock x:Name="SniValues" FontSize="11" VerticalAlignment="Center" TextAlignment="Center"

@@ -29,7 +29,14 @@ internal readonly record struct BackgroundRate(double Up, double Down)
 }
 
 // Count metadata for one selected PID. No payload collection, packet injection or endpoint persistence.
-internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0, BackgroundRate Background = default);
+internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0, BackgroundRate Background = default,
+    double? SendsPerReceive = null)
+{
+    // A game can change input cadence while its server keeps a constant tick rate.
+    public bool SimilarMix(double? baseline) => baseline is double ratio
+        ? ratio>0 && SendsPerReceive is double current && Math.Abs(current-ratio)<=ratio*.35
+        : !SendsPerReceive.HasValue;
+}
 
 internal sealed class UdpActivity : IDisposable
 {
@@ -185,7 +192,7 @@ internal sealed class UdpActivity : IDisposable
                 double variation = t.Variation / (t.Receives - 2);
                 double rate = 1000 * (t.Receives - 1) / (t.Last - t.First);
                 result = new(value + $"\nDominant UDP peer {top.Key.Substring(top.Key.IndexOf('/')+1)}   {rate:0.#}/s in   Arrival variation {variation:0.#} ms (not RTT)",
-                    top.Key, variation, rate);
+                    top.Key, variation, rate, SendsPerReceive:(double)t.Sends/t.Receives);
             }
             int sentCount = sent, receivedCount = received;
             Reset();
