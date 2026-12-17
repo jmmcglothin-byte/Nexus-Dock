@@ -140,8 +140,8 @@ internal static class TraceHost
 // The dock's side. Quietly unavailable when the service is missing or older.
 internal sealed class TraceClient : ITelemetry, IDisposable
 {
-    [DllImport("kernel32.dll")] static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int pid);
-    [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int session);
+    // Asks the pipe itself. Looking the service's process up fails, because users may not open it.
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint session);
 
     NamedPipeClientStream pipe;
     StreamReader input;
@@ -165,9 +165,9 @@ internal sealed class TraceClient : ITelemetry, IDisposable
                 pipe = new NamedPipeClientStream(".", TraceHost.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
                 await pipe.ConnectAsync(1000, token).ConfigureAwait(false);
                 // Services run in session 0, where ordinary programs cannot. Ignore anything else using the name.
-                if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out int server) ||
-                    !ProcessIdToSessionId(server, out int session) || session != 0)
-                    throw new IOException("Unexpected program answered.");
+                if (!GetNamedPipeServerSessionId(pipe.SafePipeHandle, out uint session))
+                    throw new IOException("The service could not be checked, Windows error " + Marshal.GetLastWin32Error() + ".");
+                if (session != 0) throw new IOException("Unexpected program answered.");
                 input = new StreamReader(pipe);
                 output = new StreamWriter(pipe) { AutoFlush = true };
                 Pid = 0;
