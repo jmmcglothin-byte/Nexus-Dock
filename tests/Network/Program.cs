@@ -3,9 +3,10 @@ using NexusDock.NetworkIntelligence;
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
 if (args.FirstOrDefault()=="--wan-practice" && args.Contains("--elevate"))
 {
-    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"));
+    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"),args.Contains("--sustained-download"));
     return;
 }
+if (args.SequenceEqual(new[]{"--udp-withdrawal"})) { await QueueComparison.Run(true); return; }
 if (args.SequenceEqual(new[]{"--udp-queue"})) { await QueueComparison.Run(); return; }
 if (args.Length==3 && args[0]=="--practice-dscp" && int.TryParse(args[1],out int adapterIndex) &&
     adapterIndex>0 && args[2]=="--elevate")
@@ -516,6 +517,24 @@ coach=new Coach(udpOptions,new FakeTrial(),new SessionHistory(null),null);
 coach.Update(stream with {Datagram=quietWindow},good,"");
 coach.Update(stream with {Datagram=quietWindow},good,"");
 Check(coach.Update(stream,good,"").State==SniState.Analysis,"collecting UDP baseline state");
+foreach (var outcome in new[]{"returns","persists","shift","interrupt"})
+{
+    fake=new FakeTrial();
+    var rows=new SessionHistory(null);
+    coach=new Coach(udpOptions with {Continuous=false},fake,rows,null);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow},Probe(25),inventory);
+    for(int i=0;i<4;i++) coach.Update(pressureStream,Probe(45),inventory);
+    var improved=pressureStream with {Datagram=pressureStream.Datagram with {Variation=10}};
+    for(int i=0;i<3;i++) view=coach.Update(improved,Probe(45),inventory);
+    Check(fake.Stops==1 && !fake.Busy && view.State==SniState.Rollback,"withdraw before claiming loaded benefit");
+    coach.Update(improved,Probe(45),inventory);
+    if(outcome!="interrupt")
+        for(int i=0;i<3;i++) view=coach.Update(outcome=="persists"?improved:pressureStream,Probe(outcome=="shift"?26:45),inventory);
+    coach.Finish();
+    var row=rows.Rows.Single();
+    Check(fake.Calls==1 && row.UdpOutcome==(outcome=="returns"?UdpOutcome.LowerVariation:UdpOutcome.Inconclusive) &&
+        row.AfterIntervals==((outcome=="returns"||outcome=="persists")?3:0),"matched post-removal outcome "+outcome);
+}
 class FakeTrial : ITrial
 {
     public int Renewals;

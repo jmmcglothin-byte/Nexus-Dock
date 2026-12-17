@@ -16,16 +16,16 @@ internal static class WanPractice
         !reply.HasValue || reply.Value >= baseline+50 || reply.Value >= 150;
 
     // The size limit counts requested HTTP bodies, including interrupted requests.
-    static async Task Download(CancellationToken token)
+    static async Task Download(bool sustained,CancellationToken token)
     {
         using var client=new HttpClient(new HttpClientHandler {AllowAutoRedirect=false,UseCookies=false});
-        const int size=950000;
+        int size=sustained ? 1500000 : 950000;
         var buffer=new byte[32768];
         int bytes=0;
         var clock=Stopwatch.StartNew();
         try
         {
-            for(int i=0;i<60;i++)
+            for(int i=0;i<(sustained ? 120 : 60);i++)
             {
                 var pace=Task.Delay(500,token);
                 using var response=await client.GetAsync("https://speed.cloudflare.com/__down?bytes="+size,
@@ -49,7 +49,7 @@ internal static class WanPractice
         finally {Console.WriteLine($"Download body {bytes} bytes over {clock.Elapsed.TotalSeconds:F2} s");}
     }
 
-    public static async Task<int> Run(bool allow,bool download)
+    public static async Task<int> Run(bool allow,bool download,bool sustained)
     {
         using var game=Process.GetProcessesByName(Name).Single();
         const string app=Name+".exe";
@@ -62,7 +62,7 @@ internal static class WanPractice
         var options=new Options(Monitoring.Auto,Application:app,OptimizationMode:Optimization.Autonomous,
             AuthorizedApp:app,TraceUdp:true,Tune:allow,AutoUdp:allow);
         var coach=new Coach(options,policy,history,Console.WriteLine) {RequireTransfer=true};
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(sustained?150:100));
         using var loadLimit=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         Task transfer=null;
         string selected=null;
@@ -79,7 +79,7 @@ internal static class WanPractice
         int usable=0, loaded=0, paired=0;
         try
         {
-            for(int i=1;i<=18;i++)
+            for(int i=1;i<=(sustained?27:18);i++)
             {
                 var wait=Task.Delay(4000,limit.Token);
                 var sample=await NetworkProbe.MeasureAsync(options.Target,5,limit.Token,Guard);
@@ -98,13 +98,13 @@ internal static class WanPractice
                 var view=coach.Update(a,sample,"");
                 var path=coach.ProbePath;
                 if(path.Sustained) paired++;
-                if(download && transfer==null && i<=9 && !busy && w.Rate>=20 && w.Flow!=null &&
+                if((download || sustained) && transfer==null && i<=9 && !busy && w.Rate>=20 && w.Flow!=null &&
                     path.Reference is >0 and <100 && path.Current.HasValue && !StopForDelay(path.Reference.Value,(long)path.Current.Value))
                 {
                     reference=path.Reference.Value;
                     selected=w.Flow;
-                    loadLimit.CancelAfter(TimeSpan.FromSeconds(30));
-                    transfer=Download(loadLimit.Token);
+                    loadLimit.CancelAfter(TimeSpan.FromSeconds(sustained?60:30));
+                    transfer=Download(sustained,loadLimit.Token);
                     Console.WriteLine("Starting bounded transfer after reference.");
                 }
                 Console.WriteLine($"{i}  UDP {w.Rate:F1}/s variation {(w.Flow==null?"n/a":w.Variation.ToString("F2"))} ms  " +

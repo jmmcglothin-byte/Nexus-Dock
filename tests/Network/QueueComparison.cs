@@ -6,7 +6,7 @@ using NexusDock.NetworkIntelligence;
 // Controlled application queue. No system QoS or external traffic. Competing work is simulated.
 internal static class QueueComparison
 {
-    public static async Task Run()
+    public static async Task Run(bool withdrawal=false)
     {
         using var server=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         using var client=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
@@ -14,12 +14,13 @@ internal static class QueueComparison
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token=timeout.Token;
         var policy=new FakeTrial();
+        var history=new SessionHistory(null);
         var coach=new Coach(new Options(Monitoring.Auto,OptimizationMode:Optimization.Autonomous,
-            AuthorizedApp:"queue.exe",TraceUdp:true,AutoUdp:true,Continuous:true),policy,new SessionHistory(null),null);
+            AuthorizedApp:"queue.exe",TraceUdp:true,AutoUdp:true,Continuous:!withdrawal),policy,history,null);
         var samples=new List<double>();
-        for(int phase=-3;phase<8;phase++)
+        for(int phase=-3;phase<(withdrawal?11:8);phase++)
         {
-            bool backlog=phase>=0 && phase<7;
+            bool backlog=phase>=0 && (withdrawal || phase<7);
             bool priority=policy.Verified;
             var times=new List<double>();
             var clock=Stopwatch.StartNew();
@@ -47,6 +48,15 @@ internal static class QueueComparison
             Console.WriteLine($"Loopback {phase+4} arrival variation {variation:F2} ms. {view.Decision}");
         }
         coach.Finish();
+        if(withdrawal)
+        {
+            var row=history.Rows.Single();
+            if(policy.Calls!=1 || policy.Renewals!=0 || policy.Stops!=1 || policy.Busy ||
+                row.AfterIntervals!=3 || row.UdpOutcome!=UdpOutcome.LowerVariation)
+                throw new Exception("No consistent matched comparison");
+            Console.WriteLine($"504 UDP echoes. Simulated backlog before {row.UdpBaseline:F2}, priority {row.UdpDuring:F2}, after {row.UdpAfter:F2} ms.");
+            return;
+        }
         if(policy.Calls!=1 || policy.Renewals!=1 || policy.Stops!=1 || policy.Busy)
             throw new Exception("Queue comparison inconclusive");
         Console.WriteLine($"396 UDP echoes, simulated probe delay. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Renewal then rollback verified.");

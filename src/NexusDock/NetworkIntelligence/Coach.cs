@@ -24,12 +24,13 @@ internal record PriorityProfile(string Executable, string Protocol, double Revie
 internal record SessionResult(string App, DateTimeOffset Started, int Seconds, double? Baseline, double? During,
     string Issues, string Actions, bool Competition, string Profile, int TrialSamples = 0, double? ProbeMean = null,
     double? UdpBaseline = null, double? UdpDuring = null, int UdpIntervals = 0,
-    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive, TrafficLoad UdpLoad = TrafficLoad.Unknown, double? QuietVariation = null, TransferSummary Transfers = null)
+    double UdpRate = 0, UdpOutcome UdpOutcome = UdpOutcome.Inconclusive, TrafficLoad UdpLoad = TrafficLoad.Unknown, double? QuietVariation = null, TransferSummary Transfers = null, double? UdpAfter = null, int AfterIntervals = 0)
 {
     public static string Ms(double? value) => value.HasValue ? $"{value:0.#} ms" : "unavailable";
     public override string ToString() => $"{App}   {Started.LocalDateTime:g}   {TimeSpan.FromSeconds(Seconds):g}   {Profile}\n" +
         $"TCP baseline {Ms(Baseline)}   During priority {Ms(During)} ({TrialSamples} intervals)\n" +
         (UdpBaseline.HasValue ? $"UDP arrival variation   Baseline {Ms(UdpBaseline)}   During priority {Ms(UdpDuring)} ({UdpIntervals} intervals)   {UdpOutcome}   Background {UdpLoad}\n" : "") +
+        (AfterIntervals>0 ? $"After priority removal   UDP variation {Ms(UdpAfter)} ({AfterIntervals}/3 matched intervals)\n" : "") +
         (QuietVariation.HasValue ? $"Same-flow light-traffic median {Ms(QuietVariation)}\n" : "") +
         (Transfers==null ? "" : Transfers+"\n") +
         $"ICMP mean {Ms(ProbeMean)}\n{Issues}\n{Actions}";
@@ -113,7 +114,8 @@ internal sealed class Coach
     string key, decision = "", pending, lastReport, lastTrial = "";
     bool attempted, running, measuring, competition, warned, completed;
     int missing;
-    bool udpTrial;
+    bool udpTrial, comparingAfter, removedTransition;
+    readonly List<double> after = new(3);
     UdpDecision udpDecision;
     UdpOutcome udpOutcome;
     string udpKey;
@@ -161,6 +163,7 @@ internal sealed class Coach
     {
         if (active == null) return;
         if (running) { trial.Stop(); Log("Session ended. Rollback requested.", false, true); }
+        if (comparingAfter) Log("Post-removal comparison incomplete at session end.",false,true);
         var result = new SessionResult(active.App, started, (int)(DateTimeOffset.UtcNow - started).TotalSeconds,
             before.Count == 0 ? null : before.Average(), trialCount == 0 ? null : trialTotal / trialCount,
             issues.Count == 0 ? "No issues observed" : string.Join(" / ", issues),
@@ -168,7 +171,8 @@ internal sealed class Coach
             trialCount, batches == 0 ? null : sum / batches,
             udpTrial ? udpBefore.Average() : null, udpIntervals == 0 ? null : udpTotal / udpIntervals, udpIntervals,
             udpTrial ? udpRate : 0, udpOutcome, udpTrial ? udpLoad.Kind : TrafficLoad.Unknown,
-            udpTrial && udpLoad.Kind != TrafficLoad.Light ? quietVariation : null, path.Summary);
+            udpTrial && udpLoad.Kind != TrafficLoad.Light ? quietVariation : null, path.Summary,
+            after.Count==0 ? null : after.Average(), after.Count);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -192,6 +196,8 @@ internal sealed class Coach
                 issues.Clear(); actions.Clear(); before.Clear(); during.Clear(); trend.Clear();
                 attempted = measuring = competition = warned = completed = false;
                 udpTotal = udpIntervals = 0;
+                after.Clear();
+                comparingAfter = removedTransition = false;
                 udpTrial = false;
                 udpOutcome = UdpOutcome.Inconclusive;
                 udpDecision = null;
@@ -241,7 +247,7 @@ internal sealed class Coach
                 issues.Add("Concurrent TCP activity");
                 Log("Possible contention. " + a.Competition, true);
             }
-            path.Observe(a.Datagram, sample, Environment.TickCount64, !running && trial?.Busy!=true);
+            path.Observe(a.Datagram, sample, Environment.TickCount64, !running && !comparingAfter && trial?.Busy!=true);
             if (path.Detail.Length>0) a=a with { Details=a.Details+"\n"+path.Detail };
             if (path.Sustained && issues.Add("Sustained ICMP delay during transfers"))
                 Log(path.Detail+". This may indicate contention. Game RTT is unknown.");
@@ -256,6 +262,7 @@ internal sealed class Coach
         int recommendations=adapter.Items.Length+(pending!=null || suggested ? 1 : 0);
         var state=rolledBack ? SniState.Rollback :
             active!=null && completed && !wasComplete ? SniState.Success :
+            comparingAfter ? (trial?.Busy==true ? SniState.Rollback : SniState.Analysis) :
             trial?.Busy==true ? SniState.Optimizing :
             detected ? SniState.Detected :
             Score(sample)<45 || active!=null && (path.Sustained || udpBefore.Count>=3) ? SniState.Degraded :
@@ -350,8 +357,7 @@ internal sealed class Coach
                 : "UDP flow, rate or sample quality changed");
             return;
         }
-        if (loadedRtt is double anchor && (!path.StablePressure || path.Current is not double current ||
-            Math.Abs(current-anchor) > Math.Max(5,(anchor-referenceRtt.Value)*.30)))
+        if (loadedRtt.HasValue && !PressureMatches())
         {
             udpOutcome=UdpOutcome.Inconclusive;
             Rollback("ICMP delay changed or evidence expired. UDP comparison inconclusive");
@@ -384,14 +390,60 @@ internal sealed class Coach
             return;
         }
         if (during.Count < 3) return;
+        if (loadedRtt.HasValue && !options.Continuous)
+        {
+            // An apparent gain can also come from changing server cadence. Withdraw once
+            // and compare the same flow under continuing load before recording success.
+            comparingAfter=true;
+            udpOutcome=UdpOutcome.Inconclusive;
+            Rollback(decision+" Checking performance after priority removal");
+            return;
+        }
         udpOutcome = UdpOutcome.LowerVariation;
         if (options.Continuous) trial.Renew();
         if (!completed) Log(decision + (options.Continuous ? " Renewing under review." : " Expires at 60 seconds."), true, true);
         completed = true;
     }
 
+    bool PressureMatches() => loadedRtt is double anchor && referenceRtt is double light &&
+        path.StablePressure && path.Current is double current &&
+        Math.Abs(current-anchor)<=Math.Max(5,(anchor-light)*.30);
+
+    void CompareAfter(Activity a)
+    {
+        if (trial.Busy && !removedTransition) return;
+        if (trial.Busy || trial is PolicyTrial {RecoveryPending:true} ||
+            a.Udp==0 || !Comparable(a.Datagram) || !PressureMatches())
+        {
+            comparingAfter=false;
+            decision="Removal, flow or load could not be matched. Comparison inconclusive.";
+            Log(decision,false,true);
+            return;
+        }
+        if (!removedTransition)
+        {
+            removedTransition=true;
+            decision="Priority removed. Skipping the transition interval.";
+            return;
+        }
+        after.Add(a.Datagram.Variation);
+        decision=$"After priority removal   {after.Count}/3 matched intervals";
+        if (after.Count<3) return;
+        comparingAfter=false;
+        double mean=after.Average();
+        double treated=during.Average();
+        bool lower=mean-treated>=udpDecision.RequiredDrop &&
+            after.Count(x=>x-treated>=udpDecision.RequiredDrop)>=2;
+        udpOutcome=lower ? UdpOutcome.LowerVariation : UdpOutcome.Inconclusive;
+        completed=lower;
+        decision=$"UDP arrival variation before {udpDecision.Baseline:0.#}, during {treated:0.#}, after {mean:0.#} ms. "+
+            (lower ? "Lower variation during priority." : "No consistent advantage over both controls.");
+        Log(decision,true,true);
+    }
+
     void Evaluate(Activity a)
     {
+        if (comparingAfter) { CompareAfter(a); return; }
         if (udpTrial && !running) return;
         if (udpTrial || (!running && !attempted && options.AutoUdp && options.TraceUdp &&
             options.OptimizationMode == Optimization.Autonomous && PolicyTrial.SafeName(a.App) &&
