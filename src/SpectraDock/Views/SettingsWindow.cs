@@ -561,17 +561,17 @@ namespace SpectraDock.Views
             });
             SubSection("Sensors");
             _sensorStatus = Hint(_dock.SensorStatus);
-            Hint("CPU and GPU temperatures need admin rights, so a small helper runs elevated. Approve it once here and Windows won't ask again.");
-            var taskButton = Ui.Button(StartupService.SensorTaskExists() ? "Admin prompt skipped at startup ✓" : "Skip the admin prompt at startup");
+            Hint("CPU and GPU temperatures need admin rights, so a small helper reads them as a Windows service. Approve it once and Windows won't ask again. Only administrators can change the helper.");
+            var taskButton = Ui.Button(HelperInstall.Current ? "Temperature helper installed ✓" : HelperInstall.Installed ? "Update the temperature helper" : "Install the temperature helper");
             taskButton.HorizontalAlignment = HorizontalAlignment.Left;
-            taskButton.Click += (s, e) =>
+            taskButton.Click += async (s, e) =>
             {
-                if (StartupService.RequestSensorTask())
-                {
-                    taskButton.Content = "Admin prompt skipped at startup ✓";
-                    SensorClient.LaunchHelper();
-                }
-                else taskButton.Content = "Couldn't set that up. Try again?";
+                taskButton.IsEnabled = false;
+                int code = await System.Threading.Tasks.Task.Run(HelperInstall.RequestInstall);
+                taskButton.IsEnabled = true;
+                taskButton.Content = code == HelperInstall.Ok ? "Temperature helper installed ✓" :
+                    code == HelperInstall.NotPackaged ? "Not available in a development build" :
+                    code == HelperInstall.Declined ? "Install the temperature helper (admin approval needed)" : "Couldn't set that up. Try again?";
             };
             _root.Children.Add(taskButton);
 

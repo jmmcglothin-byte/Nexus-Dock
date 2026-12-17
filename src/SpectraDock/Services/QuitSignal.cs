@@ -4,17 +4,17 @@ using System.Threading;
 namespace SpectraDock.Services
 {
     /// <summary>
-    /// "SpectraDock.exe --quit" asks a running dock (and its sensor helper) to close the normal way, so the taskbar is
+    /// "SpectraDock.exe --quit" asks a running dock to close the normal way, so the taskbar is
     /// put back and nothing is left holding the exe. The installer and uninstaller use it.
     /// </summary>
     public static class QuitSignal
     {
         private const string EventName = "Local\\NexusDock_Quit";
-        private const string HelperMutex = "Local\\NexusDock_SensorHelper";
+        private const string HelperMutex = "Local\\NexusDock_SensorHelper";   // versions before the service
 
         public static EventWaitHandle Open() => new EventWaitHandle(false, EventResetMode.ManualReset, EventName);
 
-        /// <summary>The dock and helper call this: runs onQuit when --quit is used. The dock clears an old signal first.</summary>
+        /// <summary>The dock calls this: runs onQuit when --quit is used. The dock clears an old signal first.</summary>
         public static EventWaitHandle Listen(Action onQuit, bool reset)
         {
             var ev = Open();
@@ -35,7 +35,7 @@ namespace SpectraDock.Services
                 using var ev = Open();
                 ev.Set();
                 var until = DateTime.Now.AddSeconds(15);
-                while (DateTime.Now < until && (Exists(SensorHost.DockMutexName) || Exists(HelperMutex))) Thread.Sleep(200);
+                while (DateTime.Now < until && (Exists(SensorHost.DockMutexName) || Exists(HelperMutex) || Exists(TaskbarGuard.MutexName))) Thread.Sleep(200);
                 Thread.Sleep(300);
                 ev.Reset();
                 return 0;

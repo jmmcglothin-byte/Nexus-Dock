@@ -82,10 +82,15 @@ namespace SpectraDock.Services
             foreach (var d in Directory.GetDirectories(from)) CopyAll(d, Path.Combine(to, Path.GetFileName(d)));
         }
 
+        private static string _fixedFolder;
+        /// <summary>The service has no user profile of its own to log to.</summary>
+        public static void UseFolder(string path) => _fixedFolder = path;
+
         public static string Folder
         {
             get
             {
+                if (_fixedFolder != null) return _fixedFolder;
                 string root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 string dir = Path.Combine(root, "SpectraDock");
                 if (!_moved)

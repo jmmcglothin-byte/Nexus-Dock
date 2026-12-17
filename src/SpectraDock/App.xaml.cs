@@ -15,15 +15,10 @@ namespace SpectraDock
 
         protected override void OnStartup(StartupEventArgs e)
         {
-            // Helper modes (run elevated, no UI).
+            // Other modes are handled in Program.
             if (e.Args.Length > 0 && e.Args[0] == "--network-helper")
             {
                 Environment.Exit(NetworkIntelligence.NetworkHelper.Serve(e.Args));
-                return;
-            }
-            if (e.Args.Contains("--sensors", StringComparer.OrdinalIgnoreCase))
-            {
-                Environment.Exit(RunSensorHelper());
                 return;
             }
             if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
@@ -36,12 +31,6 @@ namespace SpectraDock
                 Environment.Exit(PawnIoSetup.InstallElevated());
                 return;
             }
-            if (e.Args.Contains("--install-task", StringComparer.OrdinalIgnoreCase))
-            {
-                Environment.Exit(StartupService.InstallSensorTask());
-                return;
-            }
-
             if (e.Args.Contains("--admin-browser", StringComparer.OrdinalIgnoreCase))
             {
                 AdminTools.RunAdminFileBrowser();
@@ -92,6 +81,7 @@ namespace SpectraDock
             // If the dock crashed last time, put the taskbar back before applying settings again.
             TaskbarService.RestoreFromLockFile();
 
+            StartupService.MigrateStartupEntry();
             bool firstUse = !System.IO.File.Exists(SettingsStore.FilePath);
             var settings = SettingsStore.Load();
             _dock = new DockWindow(settings);
@@ -105,15 +95,6 @@ namespace SpectraDock
             }
             // The installer / uninstaller asks the dock to close properly (taskbar back, helper stopped).
             _quit = QuitSignal.Listen(() => Dispatcher.BeginInvoke(new Action(() => { Log.Info("Closing: asked by the installer"); _dock?.Quit(); })), reset: true);
-        }
-
-        private static int RunSensorHelper()
-        {
-            // Only one helper at a time.
-            using var helperMutex = new Mutex(true, "Local\\NexusDock_SensorHelper", out bool first);
-            if (!first) return 0;
-            try { return SensorHost.Run(); }
-            catch (Exception ex) { Log.Error("Sensor helper crashed", ex); return 1; }
         }
 
         protected override void OnExit(ExitEventArgs e)

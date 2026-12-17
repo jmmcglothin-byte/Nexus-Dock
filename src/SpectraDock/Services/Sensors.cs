@@ -34,10 +34,10 @@ namespace SpectraDock.Services
         public string CpuTempSource { get; set; }
     }
 
-    /// <summary>Runs in the elevated helper process (SpectraDock.exe --sensors).</summary>
+    /// <summary>Runs in the temperature helper service (see SensorService).</summary>
     public static class SensorHost
     {
-        public const string PipeName = "NexusDockSensors";
+        public const string PipeName = "SpectraDockSensors";
 
         private class UpdateVisitor : IVisitor
         {
@@ -56,18 +56,10 @@ namespace SpectraDock.Services
             public void VisitParameter(IParameter parameter) { }
         }
 
-        public static int Run()
+        /// <summary>Serves readings until asked to stop, or until no dock has connected for a minute.</summary>
+        public static void Run(Func<bool> stop)
         {
-            using var quit = QuitSignal.Listen(() => _quitAsked = true, reset: false);
             Log.Info("Sensor helper starting");
-            UpdateService.RememberExe();
-            // Already running as admin: set up the sign-in task now, so this PC never asks for admin again.
-            try
-            {
-                if (!StartupService.SensorTaskIsOurs())
-                    Log.Info("Sensor sign-in task set to this copy: " + (StartupService.InstallSensorTask() == 0 ? "yes" : "failed"));
-            }
-            catch (Exception ex) { Log.Error("Sensor task", ex); }
             Computer computer = OpenComputer();
             DateTime lastTrim = DateTime.Now;
             bool firstReport = true;
@@ -76,16 +68,19 @@ namespace SpectraDock.Services
             DateTime lastPawnCheck = DateTime.Now;
 
             var visitor = new UpdateVisitor();
-            DateTime lastDockSeen = DateTime.Now;
+            DateTime lastClient = DateTime.Now;
 
-            while (true)
+            while (!stop())
             {
                 NamedPipeServerStream server = null;
                 try
                 {
                     var security = new PipeSecurity();
-                    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+                    // Signed-in users on this PC can read. Nobody can connect over the network.
+                    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Deny));
+                    security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
+                        PipeAccessRights.Read, AccessControlType.Allow));
                     var me = WindowsIdentity.GetCurrent().User;
                     if (me != null)
                         security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -93,37 +88,18 @@ namespace SpectraDock.Services
                     server = NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
                         PipeOptions.Asynchronous, 0, 0, security);
 
-                    // Wait for the dock, but give up (and exit) when no dock has been running for a while.
+                    // Wait for the dock, but give up (and stop the service) when none has connected for a while.
                     var wait = server.WaitForConnectionAsync();
-                    while (!wait.Wait(2000))
+                    while (!wait.Wait(1000))
                     {
-                        if (_quitAsked)
-                        {
-                            Log.Info("Sensor helper exiting: asked by the installer");
-                            computer.Close();
-                            return 0;
-                        }
-                        if (UpdateService.ExeReplaced())
-                        {
-                            Log.Info("Sensor helper exiting: SpectraDock was updated");
-                            computer.Close();
-                            return 0;
-                        }
-                        if (DockIsRunning()) lastDockSeen = DateTime.Now;
-                        else
-                        {
-                            TaskbarService.RestoreFromLockFile();
-                            if ((DateTime.Now - lastDockSeen).TotalSeconds > 60)
-                            {
-                                Log.Info("Sensor helper exiting: no dock running");
-                                computer.Close();
-                                return 0;
-                            }
-                        }
+                        if (!stop() && (DateTime.Now - lastClient).TotalSeconds <= 60) continue;
+                        Log.Info(stop() ? "Sensor helper exiting: asked to stop" : "Sensor helper exiting: no dock connected");
+                        computer.Close();
+                        return;
                     }
 
                     using var writer = new StreamWriter(server, new UTF8Encoding(false)) { AutoFlush = true };
-                    while (server.IsConnected && !UpdateService.ExeReplaced() && !_quitAsked)
+                    while (server.IsConnected && !stop())
                     {
                         computer.Accept(visitor);
                         var data = Read(computer, visitor);
@@ -166,12 +142,11 @@ namespace SpectraDock.Services
                 catch (IOException) { /* dock disconnected */ }
                 catch (Exception ex) { Log.Error("Sensor helper loop", ex); Thread.Sleep(2000); }
                 finally { try { server?.Dispose(); } catch { } }
-
-                if (!DockIsRunning()) TaskbarService.RestoreFromLockFile();
+                lastClient = DateTime.Now;
             }
+            computer.Close();
         }
 
-        private static volatile bool _quitAsked;
         public const string DockMutexName = "Local\\NexusDock_Dock";
 
         /// <summary>Every 10 minutes: memory before and after a full clean-up of the helper's own data, so the log
@@ -276,7 +251,7 @@ namespace SpectraDock.Services
 
         private static bool Real(ISensor s) => s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value > 1 && s.Value < 150;
 
-        private static bool DockIsRunning()
+        internal static bool DockIsRunning()
         {
             try
             {
@@ -414,25 +389,21 @@ namespace SpectraDock.Services
 
         public static void LaunchHelper()
         {
-            string exe = Environment.ProcessPath;
             try
             {
-                // Preferred: the scheduled task (no UAC prompt). If it starts a different copy (an old portable one,
-                // before installing), ask for admin once instead: this copy's helper then points the task at itself.
-                if (!StartupService.SensorTaskIsOurs()) throw new InvalidOperationException("The sign-in task starts another copy: " + (StartupService.SensorTaskTarget() ?? "none"));
-                var task = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn \"NexusDockSensors\"")
-                { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
-                task.WaitForExit(5000);
-                if (task.ExitCode == 0) { Log.Info("Sensor helper started via scheduled task"); return; }
+                // A development build uses whichever helper is installed and never replaces it.
+                if (HelperInstall.Current || HelperInstall.Installed && !HelperInstall.Packaged) { HelperInstall.Start(); return; }
+                if (!HelperInstall.Packaged) { Log.Info("Sensor helper not installed; a development build can't install it"); return; }
+                // Coming from an older version: its sign-in task already runs as administrator, so it can install
+                // the service (and remove itself) without another prompt.
+                if (StartupService.OldSensorTaskIsOurs() && HelperInstall.Run("schtasks.exe", "/run", "/tn", "NexusDockSensors") == 0)
+                {
+                    Log.Info("Sensor helper moving from the sign-in task to a service");
+                    return;
+                }
+                int code = HelperInstall.RequestInstall();
+                Log.Info(code == HelperInstall.Declined ? "User declined the sensor helper prompt" : "Sensor helper install returned " + code);
             }
-            catch (Exception ex) { Log.Info("Sensor helper: " + ex.Message); }
-
-            try
-            {
-                Process.Start(new ProcessStartInfo(exe, "--sensors") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
-                Log.Info("Sensor helper started with UAC prompt");
-            }
-            catch (Win32Exception) { Log.Info("User declined the sensor helper UAC prompt"); }
             catch (Exception ex) { Log.Error("Could not start sensor helper", ex); }
         }
 
@@ -449,7 +420,7 @@ namespace SpectraDock.Services
                     {
                         if (!launched) { launched = true; LaunchHelper(); }
                         HelperConnected = false;
-                        HelperStatus = "Temperatures need the admin sensor helper (Settings > Startup)";
+                        HelperStatus = "Temperatures need the admin sensor helper (Settings > Gauges & alerts)";
                         Publish(Fallback());
                         continue;
                     }

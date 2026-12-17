@@ -132,6 +132,15 @@ namespace SpectraDock.Services
             if (fi.Length != info.ExeSize) throw new IOException($"The download was incomplete ({fi.Length:N0} of {info.ExeSize:N0} bytes).");
             using (var fs = File.OpenRead(file))
                 if (fs.ReadByte() != 'M' || fs.ReadByte() != 'Z') throw new IOException("The downloaded file isn't a Windows program.");
+            // Once SpectraDock itself is signed, only accept updates signed by the same publisher.
+            // Being signed is what counts here, so a failed check of this copy can't switch the rule off.
+            Signature.Valid(Environment.ProcessPath, out string publisher);
+            if (publisher != Signature.None &&
+                (!Signature.Valid(file, out string signer) || signer != publisher))
+            {
+                File.Delete(file);
+                throw new IOException("The update isn't signed by SpectraDock's publisher, so it wasn't installed.");
+            }
             return file;
         }
 
@@ -159,7 +168,7 @@ namespace SpectraDock.Services
             {
                 try { using var p = Process.GetProcessById(pid); p.WaitForExit(20000); } catch { /* already gone */ }
             }
-            // The old sensor helper notices its exe was replaced and quits within a couple of seconds.
+            // A sensor helper from before it became a service notices its exe was replaced and quits within a couple of seconds.
             var until = DateTime.Now.AddSeconds(12);
             while (DateTime.Now < until && HelperRunning()) Thread.Sleep(300);
             DeleteOldCopy();
@@ -191,26 +200,5 @@ namespace SpectraDock.Services
             catch { }
         }
 
-        // ---------- for the sensor helper ----------
-
-        private static (long, DateTime) _exeStamp;
-
-        /// <summary>Called once when the helper starts.</summary>
-        public static void RememberExe()
-        {
-            try { var f = new FileInfo(Environment.ProcessPath); _exeStamp = (f.Length, f.LastWriteTimeUtc); } catch { }
-        }
-
-        /// <summary>True when the dock's exe on disk is no longer the one this process started from.</summary>
-        public static bool ExeReplaced()
-        {
-            try
-            {
-                if (_exeStamp.Item1 == 0) return false;
-                var f = new FileInfo(Environment.ProcessPath);
-                return !f.Exists || f.Length != _exeStamp.Item1 || f.LastWriteTimeUtc != _exeStamp.Item2;
-            }
-            catch { return false; }
-        }
     }
 }

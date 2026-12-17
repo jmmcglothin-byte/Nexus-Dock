@@ -6,7 +6,7 @@ The dock for gaming PCs: a frosted-glass Windows 11 dock with live CPU/GPU/RAM t
 
 1. Open the latest release on this repo's **Releases** page and download `SpectraDockSetup.exe`.
 2. Run it. Windows SmartScreen may warn because the app isn't code-signed yet: click **More info → Run anyway**. No admin rights are needed to install.
-3. The first time it starts, approve the admin prompt once. It sets up the small sensor helper that reads temperatures, and you won't be asked again. If your PC needs the free PawnIO driver for CPU temperatures, SpectraDock offers to install it.
+3. The first time it starts, approve the admin prompt once. It installs a small Windows service that reads temperatures, and you won't be asked again. If your PC needs the free PawnIO driver for CPU temperatures, SpectraDock offers to install it.
 
 It updates itself from then on. Prefer no installer? `SpectraDock.zip` is the portable version.
 

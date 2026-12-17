@@ -10,7 +10,7 @@ namespace SpectraDock.Services
 {
     /// <summary>
     /// Auto-hide and "keep hidden" for the Windows taskbar. The original state is written to a lock
-    /// file before anything changes, so the dock, a restart of the dock, or the sensor helper can
+    /// file before anything changes, so the dock, a restart of the dock, or TaskbarGuard can
     /// always put the taskbar back if the dock quits or crashes.
     /// </summary>
     public sealed class TaskbarService
@@ -27,6 +27,8 @@ namespace SpectraDock.Services
             _timer.Tick += (s, e) => Enforce();
         }
 
+        public static bool RestorePending => File.Exists(LockFile);
+
         public bool IsPeeking => DateTime.Now < _peekUntil;
 
         public void Apply(bool autoHide, bool keepHidden)
@@ -36,6 +38,8 @@ namespace SpectraDock.Services
             {
                 if ((autoHide || keepHidden) && !File.Exists(LockFile))
                     File.WriteAllText(LockFile, GetState().ToString());
+
+                if (autoHide || keepHidden) TaskbarGuard.Start();
 
                 _autoHide = autoHide;
                 _keepHidden = keepHidden;

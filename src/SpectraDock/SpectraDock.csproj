@@ -9,6 +9,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
+    <StartupObject>SpectraDock.Program</StartupObject>
     <AssemblyName>SpectraDock</AssemblyName>
     <RootNamespace>SpectraDock</RootNamespace>
     <ApplicationIcon>Assets\SpectraDock.ico</ApplicationIcon>
@@ -34,6 +35,7 @@
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.*" />
     <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="8.0.*" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.*" />
   </ItemGroup>
 
   <ItemGroup>

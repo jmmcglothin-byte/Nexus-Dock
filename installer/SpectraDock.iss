@@ -66,8 +66,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 ; The same value the dock's own "Start with Windows" setting uses, so the two stay in step.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "NexusDock"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "NexusDock"; Flags: deletevalue; Tasks: not startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "{#AppName}"; Flags: deletevalue; Tasks: not startup
+; The entry from before the rename.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "NexusDock"; Flags: deletevalue
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start SpectraDock now"; Flags: nowait postinstall skipifsilent
@@ -92,7 +94,8 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 const
-  SensorTask = 'NexusDockSensors';
+  SensorTask = 'NexusDockSensors';   // versions before the helper became a service
+  SensorService = 'SYSTEM\CurrentControlSet\Services\SpectraDockSensors';
 
 // Before installing: ask a running dock (wherever it runs from) to close the normal way.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -118,9 +121,9 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
-    // The sign-in task for the temperature helper was made with admin rights, so removing it asks for them once.
-    if TaskExists() then
-      ShellExec('runas', ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN ' + SensorTask + ' /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // The temperature helper was installed with admin rights, so removing it asks for them once.
+    if RegKeyExists(HKLM64, SensorService) or TaskExists() then
+      ShellExec('runas', ExpandConstant('{app}\{#AppExe}'), '--remove-helper', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
   if CurUninstallStep = usPostUninstall then
   begin
