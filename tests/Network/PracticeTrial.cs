@@ -19,7 +19,7 @@ internal static class PracticeTrial
         while (!done()) await Task.Delay(100,limit.Token);
     }
 
-    public static async Task<int> Run()
+    public static async Task<int> Run(int adapter=0)
     {
         using var game=Process.GetProcessesByName(Name).Single();
         var folder=Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory,"practice"));
@@ -47,6 +47,14 @@ internal static class PracticeTrial
             baseline.Add(w.Variation);
         }
         if(baseline.Count<3) { Console.WriteLine("No comparable baseline. Policy withheld."); return 2; }
+        var headers=GameHeaders.Parse(first.Flow);
+        if(adapter>0)
+        {
+            if(headers==null || !await headers.Check(adapter,game.Id,"Baseline",0)) return 8;
+            var check=JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing"));
+            if(check.Flow!=first.Flow) return 8;
+        }
+        int result=0;
         var active=new List<double>();
         try
         {
@@ -54,13 +62,14 @@ internal static class PracticeTrial
             await Wait(()=>trial.Verified || !trial.Busy);
             Console.WriteLine(trial.Message);
             if(!trial.Verified) return 4;
-            for(int i=0;i<=3;i++)
+            if(adapter>0 && !await headers.Check(adapter,game.Id,"Priority",34)) result=9;
+            for(int i=0;result==0 && i<=3;i++)
             {
                 var w=await Sample(i==0 ? "Transition" : "Priority");
-                if(!trial.Verified || !Matches(w)) { Console.WriteLine("Conditions changed. Stopping."); return 5; }
+                if(!trial.Verified || !Matches(w)) { Console.WriteLine("Conditions changed. Stopping."); result=5; break; }
                 if(i==0) continue;
                 active.Add(w.Variation);
-                if(w.Variation > baseline.Average()*1.25) { Console.WriteLine("Regression guard. Stopping."); return 6; }
+                if(w.Variation > baseline.Average()*1.25) { Console.WriteLine("Regression guard. Stopping."); result=6; break; }
             }
         }
         finally
@@ -70,6 +79,14 @@ internal static class PracticeTrial
             Console.WriteLine("Cleanup "+trial.Message);
             if(trial.RecoveryPending || trial.Message!="No active trial") throw new IOException("Check practice journal");
         }
+        if(adapter>0)
+        {
+            if(!await headers.Check(adapter,game.Id,"Removed",0)) return 10;
+            var check=JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing"));
+            if(check.Flow!=first.Flow) return 10;
+            if(result!=9) Console.WriteLine("Local 0/34/0 marking sequence observed. Timing assessed separately.");
+        }
+        if(result!=0) return result;
         var after=new List<double>();
         for(int i=0;i<=3;i++)
         {

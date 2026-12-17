@@ -21,6 +21,10 @@ internal readonly record struct BackgroundRate(double Up, double Down)
     };
     public bool Matches(BackgroundRate other) => Kind == other.Kind &&
         Similar(Up,other.Up) && Similar(Down,other.Down);
+    // A broad match is enough for observation. Trial attribution requires steadier transfers.
+    public bool ComparableForTrial(BackgroundRate other) => Matches(other) &&
+        Steady(Up,other.Up) && Steady(Down,other.Down);
+    static bool Steady(double a, double b) => Math.Max(a,b) < 125 || Math.Max(a,b) <= 1.25*Math.Min(a,b);
     static bool Similar(double a, double b) => Math.Max(a,b) < 125 || Math.Max(a,b) <= 2*Math.Min(a,b);
 }
 

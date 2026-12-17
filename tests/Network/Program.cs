@@ -2,6 +2,12 @@ using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
 if (args.SequenceEqual(new[]{"--udp-queue"})) { await QueueComparison.Run(); return; }
+if (args.Length==3 && args[0]=="--practice-dscp" && int.TryParse(args[1],out int adapterIndex) &&
+    adapterIndex>0 && args[2]=="--elevate")
+{
+    Environment.ExitCode=await PracticeTrial.Run(adapterIndex);
+    return;
+}
 if (args.SequenceEqual(new[]{"--practice-qos","--elevate"}))
 {
     Environment.ExitCode = await PracticeTrial.Run();
@@ -362,7 +368,7 @@ using(var counters=new UdpActivity(false))
 var loadedRule=UdpDecision.Assess(stable,new[]{observation,observation,observation},stream.App,40,now,TrafficLoad.Upload);
 Check(loadedRule.Hold==null && !loadedRule.Improved(new(){14,14,14}) && loadedRule.Improved(new(){13,13,13}),
     "light history isolated and stronger improvement required under load");
-foreach(var shift in new[]{new BackgroundRate(0,0),new BackgroundRate(1200,0),new BackgroundRate(10,500)})
+foreach(var shift in new[]{new BackgroundRate(0,0),new BackgroundRate(1200,0),new BackgroundRate(350,0),new BackgroundRate(10,500)})
 {
     fake=new FakeTrial();
     var records=new SessionHistory(null);
@@ -380,6 +386,46 @@ coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
 foreach(double variation in new[]{7.76,4.47,5.52,5.53,5.96,6.5,9.74})
     coach.Update(stream with {Datagram=stream.Datagram with {Variation=variation}},null,inventory);
 Check(fake.Calls==0,"observed practice timing alone would not trigger automatic QoS");
+var reference=new UdpDecision.QuietReference();
+var quietWindow=stream.Datagram with {Variation=9};
+reference.Observe(quietWindow,0);
+reference.Observe(quietWindow with {Variation=40},100);
+Check(reference.Observe(quietWindow,200)==9,"same-flow median resists one spike");
+Check(reference.Observe(quietWindow with {Background=upload},120201)==null,"expired light samples excluded");
+foreach(var changed in new[]{quietWindow with {Flow="replacement"},quietWindow with {Rate=55},null})
+{
+    for(int i=0;i<3;i++) reference.Observe(quietWindow,130000+i);
+    Check(reference.Observe(changed,130004)==null,"quiet reference invalidated on missing or changed flow");
+}
+foreach(var light in new[]{8,11})
+{
+    fake=new FakeTrial();
+    var records=new SessionHistory(null);
+    coach=new Coach(udpOptions,fake,records,null);
+    for(int i=0;i<3;i++) coach.Update(stream with {Datagram=quietWindow with {Variation=light}},null,inventory);
+    for(int i=0;i<3;i++) view=coach.Update(stream with {Datagram=stream.Datagram with {Background=upload,Variation=13}},null,inventory);
+    Check(light==8 ? fake.Calls==1 : fake.Calls==0 && view.Decision.Contains("withheld"),
+        "same-flow reference distinguishes load-associated change from normal pacing");
+    coach.Finish();
+    Check(records.Rows.Single().QuietVariation==(light==8 ? 8 : (double?)null),"only relevant reference persisted");
+}
+Check(upload.ComparableForTrial(new(600,30)) && !upload.ComparableForTrial(new(350,30)),
+    "moderate transfer drop cannot masquerade as improvement");
+fake=new FakeTrial();
+coach=new Coach(udpOptions,fake,new SessionHistory(null),null);
+foreach(double variation in new[]{5.30,7.82,3.51,9.58,5.18,7.82})
+    coach.Update(stream with {Datagram=stream.Datagram with {Variation=variation}},null,inventory);
+Check(fake.Calls==0,"Alpha 10 practice replay requires no autonomous change");
+var headers=GameHeaders.Parse("45000/192.0.2.2:7777");
+var owner=new Flow(42,"0.0.0.0:45000",null);
+Check(headers!=null && headers.Owned(42,new[]{owner}) && !headers.Owned(42,new[]{owner,owner with {Pid=11}}) &&
+    !headers.Owned(42,Array.Empty<Flow>()),"exclusive UDP port ownership");
+Check(GameHeaders.Parse("bad/endpoint")==null && GameHeaders.Parse("45/127.0.0.1:53")==null &&
+    GameHeaders.Parse("45/[::1]:53")==null,"capture target validation");
+var marked=Enumerable.Repeat("34",10).ToArray();
+Check(GameHeaders.Verified(marked,34) && !GameHeaders.Verified(marked,0) &&
+    !GameHeaders.Verified(marked.Take(9).ToArray(),34) && !GameHeaders.Verified(marked.Append("0").ToArray(),34),
+    "reject partial or mixed DSCP evidence");
 class FakeTrial : ITrial
 {
     public int Renewals;
