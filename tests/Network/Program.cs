@@ -730,8 +730,10 @@ Check(fake.Calls==0 && view.Decision.Contains("plays over UDP"),"TCP priority wi
 
 // Route summary separates home, provider and server, and never prints an address.
 var route=new PathTrace.Hop[]{new(1,.6,true,false),new(2,null,false,false),new(3,38,false,false),new(4,39,true,false),new(5,78,false,true)};
-Check(PathTrace.Describe(route)=="Home network 0.6 ms   First provider router 38 ms   Game server 78 ms" &&
+Check(PathTrace.Describe(route)=="Home network 0.6 ms   Internet provider 38 ms   Game server 78 ms" &&
     PathTrace.Line(route)=="1:0.6p 2:- 3:38 4:39p 5:78*","route summary");
+route=new PathTrace.Hop[]{new(1,3.9,true,false),new(2,4,true,false),new(3,null,false,false),new(8,38.5,true,false),new(12,45.1,true,false),new(14,47.3,false,false),new(22,69.5,false,true)};
+Check(PathTrace.Describe(route)=="Home network 4 ms   Internet provider 38.5 ms   Game server 69.5 ms","provider routers with private addresses are not home");
 Check(PathTrace.Private(System.Net.IPAddress.Parse("192.168.1.1")) && PathTrace.Private(System.Net.IPAddress.Parse("172.20.0.1")) &&
     !PathTrace.Private(System.Net.IPAddress.Parse("172.32.0.1")) && !PathTrace.Private(System.Net.IPAddress.Parse("100.64.0.1")),"home address ranges");
 

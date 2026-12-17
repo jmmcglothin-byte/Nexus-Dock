@@ -58,12 +58,17 @@ internal static class PathTrace
     {
         var seen = hops.Where(h => h.Ms != null).ToArray();
         if (seen.Length == 0) return "No router on the way answered.";
-        // Private addresses past the first public router belong to the provider.
-        var home = seen.TakeWhile(h => h.Home).LastOrDefault();
-        var provider = seen.FirstOrDefault(h => !h.Home);
+        // Providers use private addresses too. Home ends at the first gap in replies or jump in delay.
+        Hop home = null;
+        foreach (var hop in hops)
+        {
+            if (hop.Ms is not double ms || !hop.Home || hop.Server || home != null && ms - home.Ms > 10) break;
+            home = hop;
+        }
+        var provider = seen.FirstOrDefault(h => h.Number > (home?.Number ?? 0) && !h.Server);
         var end = seen[^1];
         return (home == null ? "Home network not visible" : $"Home network {home.Ms:0.#} ms") +
-            (provider == null ? "" : $"   First provider router {provider.Ms:0.#} ms") +
+            (provider == null ? "" : $"   Internet provider {provider.Ms:0.#} ms") +
             (end.Server ? $"   Game server {end.Ms:0.#} ms" : $"   Last router that answered {end.Ms:0.#} ms (hop {end.Number})");
     }
 
