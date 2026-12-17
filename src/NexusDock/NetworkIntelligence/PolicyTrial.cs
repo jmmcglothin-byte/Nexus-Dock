@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
 
 namespace NexusDock.NetworkIntelligence;
 
@@ -13,6 +14,7 @@ internal interface ITrial
     bool Verified { get; }
     string Message { get; }
     bool TryStart(string app);
+    void Renew();
     void Stop();
 }
 
@@ -22,6 +24,18 @@ internal sealed class PolicyTrial : ITrial
     int busy;
     volatile bool cancel;
     volatile bool verified;
+    int renewal;
+    public void Renew() { if (Verified) Interlocked.Exchange(ref renewal, 1); }
+    public bool RecoveryPending => !Busy && File.Exists(journal);
+    internal record Recovery(Guid Id, string App, string Protocol, DateTimeOffset Started);
+    internal static Guid ReadId(string text)
+    {
+        if (Guid.TryParseExact(text.Trim(), "N", out var legacy)) return legacy;
+        var record = JsonSerializer.Deserialize<Recovery>(text);
+        if (record == null || record.Id == Guid.Empty || !SafeName(record.App) || record.Protocol is not ("TCP" or "UDP"))
+            throw new InvalidDataException("Invalid recovery record. No policies changed.");
+        return record.Id;
+    }
     public bool Busy => Volatile.Read(ref busy) != 0;
     public bool Verified => verified && !cancel;
     public string Message => Status;
@@ -48,6 +62,25 @@ internal sealed class PolicyTrial : ITrial
 
     public void Stop() => cancel = true;
     public void Recover() { if (File.Exists(journal)) Start("", "Recover"); }
+    public async Task RetryCleanupAsync()
+    {
+        if (!RecoveryPending || Interlocked.Exchange(ref busy,1)!=0) return;
+        try
+        {
+            Status = "Checking journaled policy";
+            var id = ReadId(File.ReadAllText(journal));
+            using var me = Process.GetCurrentProcess();
+            using var cleanup = await NetworkHelper.Launch(me.Id,me.ProcessName+".exe",false,cleanupOnly:true);
+            var reason = await Execute(id,"","Recover",cleanup);
+            if (reason != null) throw new IOException(reason);
+            if (ReadId(File.ReadAllText(journal))!=id) throw new IOException("Journal changed. Retry verification.");
+            File.Delete(journal);
+            Status = "Recovery verified. No matching policy remains.";
+            Interlocked.Exchange(ref retryAfter,0);
+        }
+        catch (Exception ex) { Status="Recovery pending. "+ex.Message; }
+        finally { Interlocked.Exchange(ref busy,0); }
+    }
     public void Begin(string app, string protocol, NetworkProbe.Sample sample)
     {
         if (!Eligible(app, protocol, sample))
@@ -59,20 +92,25 @@ internal sealed class PolicyTrial : ITrial
     {
         if (Interlocked.Exchange(ref busy, 1) != 0) return false;
         cancel = false;
+        Interlocked.Exchange(ref renewal, 0);
         Status = "Checking temporary policy";
         _ = Task.Run(async () =>
         {
             try
             {
-                if (File.Exists(journal))
+                bool recovered = File.Exists(journal);
+                if (recovered)
                 {
-                    await Execute(Guid.ParseExact(File.ReadAllText(journal), "N"), "", "Recover");
+                    var reason = await Execute(ReadId(File.ReadAllText(journal)), "", "Recover");
+                    if (reason != null) throw new IOException(reason);
                     File.Delete(journal);
                 }
                 if (protocol != "Recover" && !cancel)
                 {
                     var id = Guid.NewGuid();
-                    File.WriteAllText(journal, id.ToString("N"));
+                    File.WriteAllText(journal + ".tmp", JsonSerializer.Serialize(
+                        new Recovery(id, app, protocol, DateTimeOffset.UtcNow)));
+                    File.Move(journal + ".tmp", journal);
                     var reason = await Execute(id, app, protocol);
                     File.Delete(journal);
                     if (reason != null)
@@ -82,7 +120,7 @@ internal sealed class PolicyTrial : ITrial
                         return;
                     }
                 }
-                Status = "No active trial";
+                Status = protocol == "Recover" && recovered ? "Recovery verified. No matching policy remains." : "No active trial";
             }
             catch (Exception ex)
             {
@@ -94,9 +132,9 @@ internal sealed class PolicyTrial : ITrial
         return true;
     }
 
-    async Task<string> Execute(Guid id, string app, string protocol)
+    async Task<string> Execute(Guid id, string app, string protocol, NetworkHelper cleanup = null)
     {
-        var helper = Helper;
+        var helper = cleanup ?? Helper;
         if (helper == null) return await ExecuteLocal(id, app, protocol);
         if (protocol != "Recover" && !helper.App.Equals(app, StringComparison.OrdinalIgnoreCase))
             return "Skipped application outside helper scope";
@@ -106,7 +144,8 @@ internal sealed class PolicyTrial : ITrial
             verified = state == "Verified";
             if (verified) Status = $"Temporary DSCP 34 active for {app} ({protocol})";
             await Task.Delay(250);
-            state = await helper.Request(cancel && protocol != "Recover" ? "Stop" : "State");
+            state = await helper.Request(cancel && protocol != "Recover" ? "Stop" :
+                Interlocked.Exchange(ref renewal, 0) != 0 ? "Renew" : "State");
         }
         verified = false;
         if (state == "Removed") return null;
@@ -132,12 +171,14 @@ internal sealed class PolicyTrial : ITrial
         info.Environment["SD_APP"] = app;
         info.Environment["SD_PROTOCOL"] = protocol;
         using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, "SpectraDockTrial-" + id.ToString("N"));
+        using var extend = new EventWaitHandle(false, EventResetMode.AutoReset, "SpectraDockTrial-" + id.ToString("N") + "-renew");
         using var process = Process.Start(info);
         var errors = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadLineAsync();
         while (!process.HasExited)
         {
             if (cancel) signal.Set();
+            else if (Interlocked.Exchange(ref renewal, 0) != 0) extend.Set();
             if (output.IsCompletedSuccessfully && output.Result == "Verified")
             {
                 verified = true;

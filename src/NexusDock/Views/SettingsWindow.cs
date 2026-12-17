@@ -28,8 +28,16 @@ namespace NexusDock.Views
         private static readonly string[] GlyphChoices =
             { "", "", "", "", "", "", "", "", "", "" };
 
-        public SettingsWindow(DockWindow dock)
+        readonly bool networkOnly;
+        internal void ShowNetwork(bool advanced)
         {
+            advancedNetwork = advanced;
+            ShowPage("Network");
+        }
+        public SettingsWindow(DockWindow dock, bool networkOnly = false, bool advanced = false)
+        {
+            this.networkOnly = networkOnly;
+            if (networkOnly) { _page = "Network"; advancedNetwork = advanced; }
             _dock = dock;
             Title = "SpectraDock settings · " + Log.BuildLabel;
             Width = Math.Min(940, SystemParameters.WorkArea.Width);
@@ -64,6 +72,14 @@ namespace NexusDock.Views
             grid.Children.Add(_preview);
             grid.Children.Add(navScroll);
             grid.Children.Add(pageScroll);
+            if (networkOnly)
+            {
+                Title = "SpectraDock Network Intelligence";
+                navScroll.Visibility = _preview.Visibility = Visibility.Collapsed;
+                grid.ColumnDefinitions[0].MinWidth = 0;
+                MinWidth = Math.Min(500, SystemParameters.WorkArea.Width);
+                Width = Math.Min(720, SystemParameters.WorkArea.Width);
+            }
             Content = grid;
             SourceInitialized += OnSourceInitialized;
             Closed += (s, e) => { _statusTimer.Stop(); _preview.Child = null; };
@@ -164,6 +180,7 @@ namespace NexusDock.Views
         {
             _rules = RuleState();
             _sensorStatus = _srgbStatus = null;
+            if (networkOnly) { PageNetwork(); return; }
             BuildNav();
             Preview();
             if (_page != "Welcome") { _step = 0; _draft = null; }
@@ -345,6 +362,7 @@ namespace NexusDock.Views
             layoutButtons.Children.Add(resetLayout);
             _root.Children.Add(layoutButtons);
             foreach (var id in ModuleIds.All) ModulePlacement(id);
+            SniPreferences();
             foreach (var panel in S.Panels.Where(p => !p.IsMain))
             {
                 string names = string.Join(" + ", panel.Modules.Select(ModuleIds.Title));

@@ -84,6 +84,13 @@ internal static partial class NetworkSession
             File.WriteAllText(FileName + ".tmp", JsonSerializer.Serialize(options));
             File.Move(FileName + ".tmp", FileName, true);
         }
+        if (engine != null && options == (Current with { Overlay = options.Overlay }))
+        {
+            Current = options;
+            if (options.Overlay && options.Mode != Monitoring.Off) timer.Start();
+            else { timer.Stop(); overlay?.Close(); overlay = null; }
+            return;
+        }
         Stop();
         Current = options;
         engine = new MonitorEngine(options, history: Path.Combine(Log.Folder, "network-history.json"),
@@ -156,10 +163,34 @@ public partial class SettingsWindow
     bool advancedNetwork;
     Options pendingNetwork;
 
+    void SniPreferences()
+    {
+        SubSection("SNI dock indicators");
+        Hint("Hiding or moving the module leaves monitoring unchanged. Metric shows the first enabled item. Expanded shows all selected items in the tooltip if space is limited.");
+        Pills("Display",new[]{"Icon","Metric","Expanded"},S.SniDisplay,v=>{S.SniDisplay=v;Changed();Rebuild();});
+        Group(S.SniDisplay=="Icon","Select Metric or Expanded to display values.",()=>
+        {
+            for(int i=0;i<SniDisplay.Labels.Length;i++)
+            {
+                int bit=1<<i;
+                Toggle(SniDisplay.Labels[i],(S.SniIndicators & bit)!=0,v=>{
+                    S.SniIndicators=v ? S.SniIndicators|bit : S.SniIndicators & ~bit;
+                    Changed();
+                });
+            }
+        });
+        Toggle("Health and activity colors",S.SniColors,v=>{S.SniColors=v;Changed();});
+        Locked(Toggle("Subtle status transitions",S.SniAnimate,v=>{S.SniAnimate=v;Changed();}),
+            !S.AnimateIcons,"Enable icon animations in Appearance.");
+        Locked(Toggle("SignalRGB icon glow",S.SniLighting,v=>{S.SniLighting=v;Changed();}),
+            !S.SignalRgbEnabled,"Enable SignalRGB in Lighting first.");
+    }
+
     void PageNetwork(Func<Report> read = null, RunningApplication[] preview = null, Action<Options> applyPreview = null)
     {
         Section("Network intelligence");
         var draft = pendingNetwork ?? NetworkSession.Current;
+        var original = NetworkSession.Current;
         pendingNetwork = null;
         Pills("Settings", new[] { "Standard", "Advanced" }, advancedNetwork ? "Advanced" : "Standard",
             v => { pendingNetwork = draft; advancedNetwork = v == "Advanced"; Rebuild(); });
@@ -188,7 +219,7 @@ public partial class SettingsWindow
             try { NetworkSession.Apply(next); Rebuild(); }
             catch (Exception ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
         }
-        tune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Auto, Learn = true });
+        tune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Auto, Learn = true, Tune = true });
         stopTune.Click += (_, _) => Save(NetworkSession.Current with { Mode = Monitoring.Off, AuthorizedApp = "" });
         approval.Click += (_, _) =>
         {
@@ -242,16 +273,29 @@ public partial class SettingsWindow
         bool reading = false;
         async void RefreshApps()
         {
-            if (preview != null || reading || Environment.TickCount64 < nextRefresh || apps.IsMouseOver) return;
+            if (preview != null || !apps.IsLoaded || reading || Environment.TickCount64 < nextRefresh || apps.IsMouseOver) return;
             reading = true;
             try
             {
-                var list = await Task.Run(WindowsActivity.Applications);
-                if (!list.SequenceEqual(running)) { running = list; Filter(); }
+                var list = await Task.Run(WindowsActivity.Applications).ConfigureAwait(false);
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (apps.IsLoaded && !list.SequenceEqual(running)) { running = list; Filter(); }
+                    reading = false;
+                    nextRefresh = Environment.TickCount64 + 8000;
+                });
             }
-            catch (Exception ex) { info.Text = "Could not refresh applications. " + ex.Message; }
-            finally { reading = false; nextRefresh = Environment.TickCount64 + 8000; }
+            catch (Exception ex)
+            {
+                if (!Dispatcher.HasShutdownStarted) _ = Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (apps.IsLoaded) info.Text = "Could not refresh applications. " + ex.Message;
+                    reading = false;
+                    nextRefresh = Environment.TickCount64 + 8000;
+                }));
+            }
         }
+        apps.Loaded += (_,_) => RefreshApps();
         Section("Network health");
         var metrics = Hint("");
         metrics.Foreground = Mint;
@@ -263,6 +307,15 @@ public partial class SettingsWindow
         Hint("ICMP only. Start at 100. Deduct RTT / 5 (max 40), jitter in ms (max 20, unknown 20), and twice loss % (max 40). No replies scores zero. These are not game-server metrics.");
         var advice = Hint("");
         var traffic = Hint("");
+        Section("Adapter recommendations");
+        var recommendations = Hint("");
+        var recovery = Ui.Button("Verify and clean up pending policy as administrator");
+        recovery.Click += async (_,_) =>
+        {
+            if (NetworkSession.Trial is PolicyTrial trial)
+                await Task.Run(trial.RetryCleanupAsync);
+        };
+        _root.Children.Add(recovery);
         Section("Optimizer activity");
         Hint("Local rules and, after three comparable trials, nearest-neighbor predictions. No cloud AI.");
         var events = Hint("");
@@ -271,10 +324,16 @@ public partial class SettingsWindow
         var audit = advancedNetwork ? Hint("") : null;
         _refreshNetwork = () =>
         {
+            if (original != NetworkSession.Current && read == null) { pendingNetwork = null; Rebuild(); return; }
             RefreshApps();
             var report = read?.Invoke() ?? NetworkSession.Latest;
             var panel = report.Dashboard;
             var a = panel?.Traffic;
+            recommendations.Text = panel?.Adapter == null ? "Start monitoring to inspect active adapters." :
+                panel.Adapter.Link + "   " + panel.Adapter.Summary;
+            recovery.Visibility=NetworkSession.Trial?.RecoveryPending==true ? Visibility.Visible : Visibility.Collapsed;
+            if (recovery.Visibility==Visibility.Visible)
+                recommendations.Text+="\nCleanup pending. A one-time Windows prompt can verify removal even with monitoring off.";
             state.Text = $"{report.Status}   {report.App}   {a?.Profile}   {NetworkSession.Current.OptimizationMode}";
             decision.Text = string.Join("\n", new[] { panel?.Decision, NetworkSession.Trial?.Status }
                 .Where(v => !string.IsNullOrWhiteSpace(v) && v != "No active trial"));
@@ -297,9 +356,16 @@ public partial class SettingsWindow
         };
         _refreshNetwork();
         if (!advancedNetwork) return;
+        if (networkOnly) SniPreferences();
         Section("Optimization");
         Pills("Behavior", Enum.GetNames<Optimization>(), draft.OptimizationMode.ToString(),
-            v => draft = draft with { OptimizationMode = Enum.Parse<Optimization>(v) });
+            v => { pendingNetwork = draft with { OptimizationMode = Enum.Parse<Optimization>(v) }; Rebuild(); });
+        Toggle("Auto-Tune decisions",draft.Tune,v=>draft=draft with {Tune=v});
+        Toggle("Collect TCP path counters",draft.CollectTcp,v=>draft=draft with {CollectTcp=v},
+            "With the administrator helper, enable temporary RTT counters on the selected process only. Leave existing counters in place.");
+        Locked(Toggle("Continuous verified TCP priority",draft.Continuous,v=>draft=draft with {Continuous=v},
+            "Renew for 60 seconds while fresh same-flow RTT measurements continue to show at least 10% improvement."),
+            draft.OptimizationMode!=Optimization.Autonomous,"Requires Autonomous mode and approval for a named executable.");
         Hint("Silent monitors without notifications or automatic changes. Interactive requests approval. Autonomous may trial TCP priority only for the authorized executable. Other apps still need approval.");
         if (string.IsNullOrEmpty(draft.AuthorizedApp) && PolicyTrial.SafeName(draft.Application))
             draft = draft with { AuthorizedApp = draft.Application };
@@ -328,7 +394,8 @@ public partial class SettingsWindow
             if (draft.OptimizationMode == Optimization.Autonomous)
             {
                 if (!PolicyTrial.SafeName(draft.AuthorizedApp)) { result.Text = "Enter one .exe name for authorization."; return; }
-                if (MessageBox.Show(this, $"Allow automatic TCP DSCP 34 trials for all {draft.AuthorizedApp} processes, up to 60 seconds per session, including future sessions? No restart.",
+                string duration = draft.Continuous ? "renewable while beneficial until session end" : "up to 60 seconds per session";
+                if (MessageBox.Show(this, $"Allow automatic TCP DSCP 34 trials for all {draft.AuthorizedApp} processes, {duration}, including future sessions? No restart.",
                     "Authorize automatic priority", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             }
             else draft = draft with { AuthorizedApp = "" };

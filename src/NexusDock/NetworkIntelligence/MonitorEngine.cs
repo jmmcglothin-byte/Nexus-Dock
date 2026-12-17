@@ -10,7 +10,7 @@ namespace NexusDock.NetworkIntelligence;
 internal enum Monitoring { Off, Auto, AlwaysOn }
 internal sealed record Options(Monitoring Mode = Monitoring.Off, string Target = "1.1.1.1",
     string Application = "", bool Overlay = false, bool Learn = false, Optimization OptimizationMode = Optimization.Interactive,
-    string AuthorizedApp = "", bool TraceUdp = false)
+    string AuthorizedApp = "", bool TraceUdp = false, bool CollectTcp = false, bool Continuous = false, bool Tune = true)
 {
     public bool Valid => Enum.IsDefined(Mode) && Enum.IsDefined(OptimizationMode) && Application != null && Application.Length <= 128
         && IPAddress.TryParse(Target, out var address) && address.ToString() == Target
@@ -74,6 +74,8 @@ internal sealed class MonitorEngine : IDisposable
             var audit = "";
             var tcp = detector == null ? WindowsActivity.TcpSettings(token) : Task.FromResult("");
             var nextAudit = DateTime.MinValue;
+            var nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
+            var topology = "";
             try
             {
                 if (options.Learn) coach.LoadHistory(sessions);
@@ -83,20 +85,40 @@ internal sealed class MonitorEngine : IDisposable
                     {
                         if (detector == null && DateTime.UtcNow >= nextAudit)
                         {
-                            try { audit = WindowsActivity.Audit(); }
+                            try
+                            {
+                                audit = WindowsActivity.Audit();
+                                string links = audit.Substring(audit.IndexOf('\n') + 1);
+                                if (tcp.IsCompleted && (DateTime.UtcNow >= nextDriverAudit || topology != "" && topology != links))
+                                {
+                                    tcp = WindowsActivity.TcpSettings(token);
+                                    nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
+                                }
+                                topology = links;
+                            }
                             catch (Exception ex) { audit = "Audit unavailable. " + ex.Message; }
                             nextAudit = DateTime.UtcNow.AddMinutes(1);
                         }
                         string preferred = options.OptimizationMode == Optimization.Autonomous &&
                             PolicyTrial.SafeName(options.AuthorizedApp) ? options.AuthorizedApp : null;
                         var helper = (policy as PolicyTrial)?.Helper;
+                        Flow[] snapshot = null;
+                        string telemetry = options.CollectTcp ? "Enable the session helper for TCP path counters." : "";
                         if (helper?.Connected == true)
                         {
-                            try { await helper.Request("State"); }
+                            try
+                            {
+                                if (options.CollectTcp)
+                                {
+                                    telemetry = await helper.Request("Path");
+                                    snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                }
+                                else await helper.Request("State");
+                            }
                             catch (Exception) { helper = null; }
                         }
                         else helper = null;
-                        Activity Capture() => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground()) :
+                        Activity Capture() => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground(),snapshot) :
                             new Activity(detector(), 1, "Test", "", "");
                         var a = Capture();
                         udp.Select(a.Pid);
@@ -111,6 +133,11 @@ internal sealed class MonitorEngine : IDisposable
                             }
                             if (detector == null)
                             {
+                                if (options.CollectTcp && helper != null)
+                                {
+                                    telemetry = await helper.Request("Path");
+                                    snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
+                                }
                                 var fresh = Capture();
                                 if (fresh.Pid != a.Pid) sample = null;
                                 a = fresh;
@@ -124,7 +151,8 @@ internal sealed class MonitorEngine : IDisposable
                             try { elevated = await helper.Request("UDP"); }
                             catch (Exception) { elevated = "Elevated UDP helper disconnected"; }
                         }
-                        a = a with { Details = a.Details + "\n" + udp.Summary(elevated) };
+                        a = a with { Details = a.Details + "\n" + udp.Summary(elevated) +
+                            (telemetry == "" ? "" : "\n" + telemetry) };
                         string advice = sample == null ? "" : advisor.Evaluate(a.App, sample, options.Learn);
                         var dashboard = coach.Update(a, sample, audit + "\n" +
                             (tcp.IsCompletedSuccessfully ? tcp.Result : "Reading Windows TCP settings..."));

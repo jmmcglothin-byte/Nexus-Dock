@@ -49,11 +49,12 @@ namespace NexusDock.Models
     {
         public const string Gauges = "gauges", Tabs = "tabs", Apps = "apps", Media = "media", Running = "running",
             Connections = "connections", Downloads = "downloads", Tools = "tools", Start = "start";
-        public static readonly string[] All = { Gauges, Tabs, Apps, Media, Running, Connections, Downloads, Tools, Start };
+        public const string Sni = "sni";
+        public static readonly string[] All = { Gauges, Tabs, Apps, Media, Running, Connections, Downloads, Sni, Tools, Start };
         public static string Title(string id) => id switch
         {
             Gauges => "Gauges", Tabs => "List tabs", Apps => "Apps", Media => "Media", Running => "Running apps",
-            Connections => "Connections", Downloads => "Downloads", Tools => "Tools", Start => "Start", _ => id
+            Connections => "Connections", Downloads => "Downloads", Sni => "Network Intelligence (SNI)", Tools => "Tools", Start => "Start", _ => id
         };
     }
 
@@ -103,6 +104,11 @@ namespace NexusDock.Models
         public bool ShowRotate { get; set; } = true;
         public bool ShowPcCare { get; set; } = true;
         public bool ShowNetworkIntelligence { get; set; } = true;
+        public string SniDisplay { get; set; } = "Icon";
+        public int SniIndicators { get; set; } = 3;
+        public bool SniColors { get; set; } = true;
+        public bool SniAnimate { get; set; }
+        public bool SniLighting { get; set; }
         public bool ShowCmd { get; set; } = false;
         public bool ShowPowerShell { get; set; } = false;
         public string CmdOpenAs { get; set; } = "Ask";

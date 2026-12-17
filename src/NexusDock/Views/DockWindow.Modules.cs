@@ -41,6 +41,7 @@ namespace NexusDock.Views
             _moduleElements[ModuleIds.Connections] = ModConnections;
             _moduleElements[ModuleIds.Downloads] = ModDownloads;
             _moduleElements[ModuleIds.Tools] = ModTools;
+            _moduleElements[ModuleIds.Sni] = ModSni;
             _moduleElements[ModuleIds.Start] = ModStart;
             MainStack.Children.Clear();
             foreach (var kv in _moduleElements)

@@ -6,6 +6,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using NexusDock.NetworkIntelligence;
+using NexusDock.Models;
+using NexusDock.Controls;
+using NexusDock.Services;
 
 namespace NexusDock.Views;
 
@@ -70,6 +73,43 @@ public partial class SettingsWindow
     }
 }
 
+public partial class DockWindow
+{
+    internal DockWindow()
+    {
+        S = new Settings();
+        InitializeComponent();
+        InitModules();
+    }
+    internal void CheckModule()
+    {
+        var frame = _frames[ModuleIds.Sni];
+        foreach (var orientation in new[]{Orientation.Horizontal, Orientation.Vertical})
+        foreach (var scale in new[]{.7,1.0,1.5})
+        foreach (var display in new[]{"Icon","Metric","Expanded"})
+        {
+            DockLayout.SetOrientation(frame,orientation);
+            frame.LayoutTransform = new ScaleTransform(scale,scale);
+            S.SniDisplay=display;
+            S.SniIndicators=511;
+            RefreshIndicator();
+            frame.Measure(new Size(1000,1000));
+            frame.Arrange(new Rect(frame.DesiredSize));
+            if(frame.DesiredSize.Width<10 || frame.DesiredSize.Height<10 ||
+                (SniValues.Visibility==Visibility.Visible)!=(display!="Icon"))
+                throw new Exception("Module measure failed");
+        }
+        S.Panels.Add(new PanelLayout{IsMain=true,Modules=new(){"tools"}});
+        S.HiddenModules.Add(ModuleIds.Sni);
+        SettingsStore.NormalizeLayout(S);
+        if(S.Panels.Any(p=>p.Modules.Contains(ModuleIds.Sni))) throw new Exception("Hidden module restored");
+        S.HiddenModules.Remove(ModuleIds.Sni);
+        S.Panels.Add(new PanelLayout{Modules=new(){ModuleIds.Sni},Vertical=true,Scale=1.5});
+        SettingsStore.NormalizeLayout(S);
+        if(S.Panels.Last().Modules.Single()!=ModuleIds.Sni) throw new Exception("Floating placement lost");
+    }
+}
+
 internal static class DashboardSmoke
 {
     [STAThread]
@@ -88,11 +128,34 @@ internal static class DashboardSmoke
             var report = new Report(traffic.App,"Monitoring",new NetworkProbe.Sample(DateTimeOffset.Now,"1.1.1.1",5,5,35,4),"No loss observed.",snapshot);
             var live = new SettingsWindow(false, () => report);
             live.Verify(640,"live");
+            var dock = new DockWindow();
+            dock.CheckModule();
+            var standalone=new SettingsWindow(dock,true,true);
+            standalone.ShowNetwork(false);
+            standalone.ShowNetwork(true);
+            standalone.Close();
+            var opts = new Options(Monitoring.Auto);
+            bool? opened = null;
+            var flyout = DockWindow.CreateSniPanel(()=>report,()=>opts,o=>opts=o,b=>opened=b,out var refresh);
+            var buttons=flyout.Children.OfType<WrapPanel>().SelectMany(x=>x.Children.OfType<Button>()).ToArray();
+            void Click(string name)=>buttons.Single(b=>b.Content.ToString()==name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Click("Always On"); Click("Overlay off"); Click("Auto-Tune on"); Click("SNI settings");
+            if (opts.Mode!=Monitoring.AlwaysOn || !opts.Overlay || opts.Tune || opened!=true) throw new Exception("Flyout sync");
+            Click("Off");
+            if(buttons.Single(b=>b.Content.ToString()=="Overlay on").IsEnabled) throw new Exception("Off dependency");
+            Click("Auto"); Click("Auto-Tune off"); Click("Full dashboard");
+            if(opened!=false || opts.Mode!=Monitoring.Auto) throw new Exception("Full SNI navigation");
+            var card = new Border {Background=new SolidColorBrush(Color.FromRgb(16,34,38)),Child=flyout};
+            card.Measure(new Size(400,1000)); card.Arrange(new Rect(card.DesiredSize)); card.UpdateLayout();
+            var image = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth),(int)Math.Ceiling(card.ActualHeight),96,96,PixelFormats.Pbgra32);
+            image.Render(card);
+            var png=new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(image));
+            using(var file=File.Create(Path.Combine(AppContext.BaseDirectory,"flyout.png"))) png.Save(file);
             report = report with { Dashboard = snapshot with {ApprovalKey="request",Trend=new double[]{1,1,1}} };
             live.Verify(480,"approval");
             var advanced = new SettingsWindow(true, () => report);
             advanced.Verify(510,"advanced");
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"dashboard.txt"),"PASS off, live, approval, advanced");
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"dashboard.txt"),"PASS off, live, approval, advanced, 18 SNI layouts, hide, float, flyout sync, navigation, standalone SNI settings");
             return 0;
         }
         catch (Exception ex)

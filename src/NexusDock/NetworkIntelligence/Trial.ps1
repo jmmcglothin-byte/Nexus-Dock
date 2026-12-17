@@ -34,6 +34,7 @@ function Assert-Trial {
 }
 $owner = Get-Process -Id ([int]$env:SD_OWNER)
 $stop = [Threading.EventWaitHandle]::OpenExisting($name)
+$extend = [Threading.EventWaitHandle]::OpenExisting("$name-renew")
 try {
     if ($owner.HasExited -or $stop.WaitOne(0)) { return }
     New-NetQosPolicy -Name $name -PolicyStore ActiveStore -AppPathNameMatchCondition $env:SD_APP -IPProtocolMatchCondition $env:SD_PROTOCOL -DSCPAction 34 -Confirm:$false | Out-Null
@@ -41,7 +42,11 @@ try {
     Write-Output 'Verified'
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $next = 5
-    while ($clock.Elapsed.TotalSeconds -lt 60 -and !$owner.HasExited -and !$stop.WaitOne(500)) {
+    $deadline = 60
+    while ($clock.Elapsed.TotalSeconds -lt $deadline -and !$owner.HasExited -and !$stop.WaitOne(500)) {
+        if ($env:SD_PROTOCOL -eq 'TCP' -and $extend.WaitOne(0)) {
+            $deadline = $clock.Elapsed.TotalSeconds + 60
+        }
         if ($clock.Elapsed.TotalSeconds -ge $next) {
             Assert-Trial
             $next += 5
@@ -50,4 +55,5 @@ try {
 } finally {
     Undo-Trial
     $stop.Dispose()
+    $extend.Dispose()
 }

@@ -227,6 +227,18 @@
             </StackPanel>
 
             <!-- Tools -->
+            <Button x:Name="ModSni" Style="{StaticResource GlassButton}" Padding="5,2" Margin="2"
+                    Click="Sni_Click" ToolTip="Network Intelligence" AutomationProperties.Name="Network Intelligence">
+                <StackPanel Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}">
+                    <Grid Width="24" Height="24" RenderTransformOrigin=".5,.5">
+                        <Grid.RenderTransform><ScaleTransform x:Name="SniZoom"/></Grid.RenderTransform>
+                        <Path x:Name="SniMark" Stroke="{Binding Foreground,ElementName=ModSni}" StrokeThickness="1.7"
+                              StrokeLineJoin="Round" Data="M3,8 V5 Q3,3 5,3 H19 Q21,3 21,5 V8 M1,13 H6 L9,8 13,17 16,12 H23 M3,17 V19 Q3,21 5,21 H19 Q21,21 21,19 V17"/>
+                    </Grid>
+                    <TextBlock x:Name="SniValues" FontSize="11" VerticalAlignment="Center" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                </StackPanel>
+            </Button>
             <StackPanel x:Name="ModTools" Orientation="{Binding (c:DockLayout.Orientation), RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Button x:Name="ExplorerButton" Style="{StaticResource ToolButton}" Content="&#xEC50;" Click="Explorer_Click"
                         ToolTip="File Explorer (normal or as administrator)" />

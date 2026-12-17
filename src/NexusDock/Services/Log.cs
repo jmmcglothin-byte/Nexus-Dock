@@ -60,6 +60,8 @@ namespace NexusDock.Services
                 var attr = (System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
                     typeof(Log).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
                 string v = attr?.InformationalVersion?.Split('+')[0] ?? "";
+                if (System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d+\.\d+\.\d+-alpha\.\d+$"))
+                    return "Version " + v;
                 // New style "40.1-build.41"; old style "build-39".
                 var m = System.Text.RegularExpressions.Regex.Match(v, @"^(?:(?<ver>[\d.]+(?:-test)?)-)?build[.-](?<n>\d+)$");
                 if (!m.Success) return "dev build";

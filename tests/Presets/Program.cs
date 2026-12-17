@@ -32,6 +32,9 @@ foreach (var (theme, layout) in new[] { (true,false), (false,true), (true,true) 
     Check(DockPreset.Capture(local).Encode() == before.Encode());
 }
 var valid = DockPreset.Capture(source).Encode();
+var legacy = DockPreset.Capture(source);
+legacy.Layout.Panels.Single(p=>p.IsMain).Modules.Remove(ModuleIds.Sni);
+Check(DockPreset.Parse(legacy.Encode()).Layout.HiddenModules.Contains(ModuleIds.Sni));
 foreach (var bad in new[] { "{}", "null", "[]", valid.Replace("/1","/2"), valid.Replace("1.7","9.9"),
     valid.Replace("#DA8234","black"), valid.Replace("media","tools"), valid.Replace("media","unknown"),
     valid.Replace("Frosted","Invalid"), valid.Replace("1.3","0.1"), valid.Insert(1,"\"Lists\":[],") })

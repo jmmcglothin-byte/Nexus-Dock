@@ -74,6 +74,8 @@ namespace NexusDock.Views
             InitializeComponent();
             DataContext = VM;
             InitModules();
+            ModSni.MouseEnter += (_, _) => ZoomSni(true);
+            ModSni.MouseLeave += (_, _) => ZoomSni(false);
             StartUpdateChecks();
             InitMonitors();
 
@@ -99,6 +101,7 @@ namespace NexusDock.Views
                 EnsureRenderLoop();
                 CheckAddonVersion();
                 if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return; // nothing on screen: skip the process scans
+                UpdateSni();
                 if (_scanPending) return;
                 _scanPending = true;
                 try
@@ -382,6 +385,7 @@ namespace NexusDock.Views
             PowerShellButton.Visibility = Vis(S.ShowPowerShell);
             PcCareButton.Visibility = Vis(S.ShowPcCare);
             NetworkIntelligenceButton.Visibility = Vis(S.ShowNetworkIntelligence);
+            UpdateSni();
             AllAppsButton.Visibility = Vis(S.ShowAllApps);
             RotateButton.Visibility = Vis(S.ShowRotate);
             SettingsButton.Visibility = Visibility.Visible; // always there, so settings can't get lost
@@ -2054,6 +2058,8 @@ namespace NexusDock.Views
             bool streaming = S.SignalRgbEnabled && _srgb.IsStreaming;
             if (streaming) _srgb.CopyFrameTo(_rgbFrame);
             Color[] frame = streaming ? _rgbFrame : null;
+            if (S.SniLighting && ModSni.IsVisible)
+                SniMark.Effect = streaming ? SniGlow(frame[0]) : null;
             RenderNeon(streaming, frame);
             RenderFrost(streaming, frame);
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults
@@ -2306,6 +2312,8 @@ namespace NexusDock.Views
 
         public void Cleanup()
         {
+            if (_sniPopup != null) _sniPopup.IsOpen = false;
+            _sniWindow?.Close();
             _game?.Stop();
             RemoveAltTabHook();
             try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; } catch { }

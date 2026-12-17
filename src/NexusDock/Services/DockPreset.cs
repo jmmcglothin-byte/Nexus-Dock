@@ -58,6 +58,11 @@ internal sealed class DockPreset
             }
             Require(l.Panels.Count(a => a.IsMain) == 1);
             var modules = l.Panels.SelectMany(a => a.Modules).Concat(l.HiddenModules).ToArray();
+            if (modules.Length == ModuleIds.All.Length - 1 && !modules.Contains(ModuleIds.Sni))
+            {
+                l.HiddenModules.Add(ModuleIds.Sni);
+                modules = modules.Append(ModuleIds.Sni).ToArray();
+            }
             Require(modules.Length == ModuleIds.All.Length && new HashSet<string>(modules).SetEquals(ModuleIds.All));
         }
         return p;

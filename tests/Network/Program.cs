@@ -1,6 +1,8 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if (args.Contains("--session-test")) { await SessionTest.Run(); return; }
+if (args.Contains("--path-test")) { await SessionTest.Run(true,args.Contains("--elevate")); return; }
 if (args.Contains("--field-test")) { await FieldTest.Run(args.Last(), args.Contains("--elevate")); return; }
 if (args.Contains("--benchmark")) { await HelperBenchmark.Run(args.Contains("--elevate")); return; }
 if (args.Contains("--live-qos")) { await LiveQos.Run(); return; }
@@ -136,7 +138,10 @@ for (int i=0;i<4;i++) coach.Update(app,good,"");
 for (int i=0;i<2;i++) coach.Update(app with { Rtt=null },good,"");
 Check(fake.Stops==1,"missing measurements roll back");
 var audit = await WindowsActivity.TcpSettings(CancellationToken.None);
-Check(audit.Contains("Auto-tuning") && audit.Contains("RSS"),"Windows TCP profile and offload audit " + audit);
+Check(audit.Contains("Auto-tuning") && audit.Contains("RSS"),"Windows TCP profile and offload audit");
+var liveAdapter=AdapterReview.Evaluate(audit,app,80,3);
+Console.WriteLine(liveAdapter.Link+"   "+liveAdapter.Summary);
+Check(audit.Contains("---SNI---") && !liveAdapter.Summary.Contains("could not be read"),"driver inventory parsed");
 var tcpProfile=PriorityProfile.For(app,sessions);
 var udpProfile=PriorityProfile.For(app with {Tcp=0,Udp=1},sessions);
 Check(tcpProfile.Automatic && !udpProfile.Automatic && tcpProfile.Restart==RestartRequirement.None && udpProfile.Restart==RestartRequirement.None,"profile restart and UDP safety");
@@ -200,8 +205,42 @@ Check(settings.Prioritize("play.exe").OptimizationMode==Optimization.Autonomous 
 var runningApps=WindowsActivity.Applications();
 Check(runningApps.Length>0 && runningApps.All(p=>p.Processes>0 && p.Tcp>=0 && p.Udp>=0) &&
     runningApps.Select(p=>p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==runningApps.Length,"live running app groups");
+string Inventory(string[] choices) => "---SNI---"+System.Text.Json.JsonSerializer.Serialize(new[]{
+    new PhysicalLink("Test","Model","Vendor","1","Ethernet",true,new[]{
+        new AdapterSetting("*InterruptModeration","Moderation","Enabled",choices),
+        new AdapterSetting("*RSS","Receive scaling","Disabled",new[]{"Enabled","Disabled"})})});
+string inventory=Inventory(new[]{"Enabled","Disabled"});
+Check(AdapterReview.Evaluate(inventory,app,80,3).Items.Single().Restart==RestartRequirement.Adapter,"disruptive adapter advice classified");
+Check(AdapterReview.Evaluate(inventory,app with {Competition="Other"},80,3).Items.Single().Proposed=="Enabled","contention and RSS");
+Check(AdapterReview.Evaluate(Inventory(new[]{"Enabled"}),app,80,3).Items.Length==0,"unsupported adapter option withheld");
+Check(AdapterReview.Evaluate(inventory,app,120,3).Items.Length==0 && AdapterReview.Evaluate(inventory,app,80,2).Items.Length==0,"historical threshold and insufficient evidence");
+var trialId=Guid.NewGuid();
+Check(PolicyTrial.ReadId(trialId.ToString("N"))==trialId && PolicyTrial.ReadId(System.Text.Json.JsonSerializer.Serialize(
+    new PolicyTrial.Recovery(trialId,"test.exe","TCP",DateTimeOffset.Now)))==trialId,"legacy and structured crash journal");
+try { PolicyTrial.ReadId("{}"); throw new Exception("bad journal accepted"); }
+catch(InvalidDataException) { Console.WriteLine("PASS invalid journal rejected"); }
+fake=new FakeTrial();
+coach=new Coach(settings with {Continuous=true},fake,new SessionHistory(null),null);
+for(int i=0;i<4;i++) coach.Update(app,good,inventory);
+for(int i=0;i<8;i++) coach.Update(app with {Rtt=70},good,inventory);
+Check(fake.Renewals==6,"continuous renewal after three good intervals");
+for(int i=0;i<5;i++) coach.Update(app with {Rtt=110},good,inventory);
+Check(fake.Stops==1 && !fake.Busy,"rolling regression ends renewal");
+fake=new FakeTrial();
+coach=new Coach(settings with {Tune=false},fake,new SessionHistory(null),null);
+for(int i=0;i<5;i++) coach.Update(app,good,inventory);
+Check(fake.Calls==0,"monitor-only bypasses Auto-Tune");
+using(var counters=new WindowsActivity.TcpCounters(-1))
+{
+    int changes=0;
+    counters.Visit("external",0,true,b=>{changes++;return 0;});
+    counters.Visit("denied",5,false,b=>{changes++;return 0;});
+    Check(changes==0,"existing and inaccessible counters untouched");
+}
 class FakeTrial : ITrial
 {
+    public int Renewals;
+    public void Renew() { if (Verified) Renewals++; }
     public bool Busy { get; private set; }
     public bool Lost;
     public bool Verified => Busy && !Lost;

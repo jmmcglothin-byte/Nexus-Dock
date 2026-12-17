@@ -4,6 +4,7 @@ $env:SD_ID = [guid]::NewGuid().ToString('N')
 $env:SD_OWNER = $PID
 $env:SD_APP = 'example.exe'
 $signal = [Threading.EventWaitHandle]::new($false, 'ManualReset', "SpectraDockTrial-$env:SD_ID")
+$extendSignal = [Threading.EventWaitHandle]::new($false, 'AutoReset', "SpectraDockTrial-$env:SD_ID-renew")
 $script:policy = $null
 function Get-NetQosPolicy { param($PolicyStore) $script:policy }
 function New-NetQosPolicy {
@@ -43,4 +44,4 @@ try {
     & $worker
     if (!$script:policy) { throw 'Removed unrelated policy' }
     'PASS selective recovery'
-} finally { $signal.Dispose() }
+} finally { $signal.Dispose(); $extendSignal.Dispose() }

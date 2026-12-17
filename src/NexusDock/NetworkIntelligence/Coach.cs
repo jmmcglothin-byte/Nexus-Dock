@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace NexusDock.NetworkIntelligence;
 
 internal enum Optimization { Silent, Interactive, Autonomous }
-internal enum RestartRequirement { None, Application, Adapter, Windows }
+internal enum RestartRequirement { None, NewConnection, Application, Adapter, Windows }
 internal record PriorityProfile(string Executable, string Protocol, double ReviewAtMs,
     RestartRequirement Restart, bool Automatic)
 {
@@ -77,7 +77,7 @@ internal sealed class SessionHistory
 }
 
 internal record Dashboard(Activity Traffic, string Audit, string Events, string LastReport, string Decision,
-    string ApprovalKey, int? Health, double[] Trend, string TrialStatus);
+    string ApprovalKey, int? Health, double[] Trend, string TrialStatus, AdapterReview Adapter = null);
 
 internal sealed class Coach
 {
@@ -106,6 +106,8 @@ internal sealed class Coach
     string key, decision = "", pending, lastReport, lastTrial = "";
     bool attempted, running, measuring, competition, warned, completed;
     int missing;
+    double trialTotal;
+    int trialCount;
     double sum;
     int batches;
     public string LastReport => lastReport;
@@ -137,10 +139,10 @@ internal sealed class Coach
         if (active == null) return;
         if (running) { trial.Stop(); Log("Session ended. Rollback requested.", false, true); }
         var result = new SessionResult(active.App, started, (int)(DateTimeOffset.UtcNow - started).TotalSeconds,
-            before.Count == 0 ? null : before.Average(), during.Count == 0 ? null : during.Average(),
+            before.Count == 0 ? null : before.Average(), trialCount == 0 ? null : trialTotal / trialCount,
             issues.Count == 0 ? "No issues observed" : string.Join(" / ", issues),
             actions.Count == 0 ? "No adjustments" : string.Join(" / ", actions), competition, active.Profile,
-            during.Count, batches == 0 ? null : sum / batches);
+            trialCount, batches == 0 ? null : sum / batches);
         history.Add(result);
         lastReport = result.ToString();
         Log($"Session report ready for {active.App}.");
@@ -161,6 +163,8 @@ internal sealed class Coach
                 issues.Clear(); actions.Clear(); before.Clear(); during.Clear(); trend.Clear();
                 attempted = measuring = competition = warned = completed = false;
                 missing = 0;
+                trialCount = 0;
+                trialTotal = 0;
                 sum = batches = 0;
                 key = a.FlowKey;
                 decision = "";
@@ -198,11 +202,13 @@ internal sealed class Coach
                 issues.Add("Concurrent TCP activity");
                 Log("Possible contention. " + a.Competition, true);
             }
-            Evaluate(a);
+            if (options.Tune) Evaluate(a);
+            else decision = "Monitoring only. Auto-Tune is off.";
         }
-        return new Dashboard(a, audit, string.Join("\n", events.Reverse()), lastReport,
+        var adapter = AdapterReview.Evaluate(audit,a,PriorityProfile.For(a,history).ReviewAtMs,before.Count);
+        return new Dashboard(a, adapter.Details, string.Join("\n", events.Reverse()), lastReport,
             (active == null ? "Waiting for a network application" : decision) + " " + history.Warning,
-            pending, Score(sample), trend.ToArray(), trial?.Message);
+            pending, Score(sample), trend.ToArray(), trial?.Message, adapter);
     }
 
     void Evaluate(Activity a)
@@ -237,15 +243,26 @@ internal sealed class Coach
             }
             missing = 0;
             during.Add(a.Rtt.Value);
+            trialTotal += a.Rtt.Value;
+            trialCount++;
+            if (during.Count > 5) during.RemoveAt(0);
             var baseline = before.Average();
             var measured = during.Average();
             decision = $"TCP baseline {baseline:0.#} ms   During priority {measured:0.#} ms";
             if (a.Rtt > baseline * 1.25 + 5 || (during.Count >= 3 && measured > baseline * .9))
                 Rollback("Insufficient improvement. " + decision);
-            else if (during.Count >= 3 && !completed)
+            else if (during.Count >= 3)
             {
+                bool continuous = options.Continuous && options.OptimizationMode == Optimization.Autonomous &&
+                    a.App.Equals(options.AuthorizedApp, StringComparison.OrdinalIgnoreCase);
+                if (continuous)
+                {
+                    trial.Renew();
+                    decision += "   Continuous priority under review";
+                }
+                if (!completed) Log(decision + (continuous ? ". Renewing while beneficial." :
+                    ". Observed improvement. Policy expires at 60 seconds."), true, true);
                 completed = true;
-                Log(decision + ". Observed improvement. Policy expires at 60 seconds.", true, true);
             }
             return;
         }

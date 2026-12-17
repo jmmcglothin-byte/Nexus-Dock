@@ -33,7 +33,7 @@ internal sealed class NetworkHelper : IDisposable
         output = new StreamWriter(pipe) { AutoFlush = true };
     }
 
-    public static async Task<NetworkHelper> Launch(int pid, string app, bool trace, bool elevate = true)
+    public static async Task<NetworkHelper> Launch(int pid, string app, bool trace, bool elevate = true, bool cleanupOnly = false)
     {
         if (!PolicyTrial.SafeName(app)) throw new ArgumentException("Select a running executable.");
         using var target = Process.GetProcessById(pid);
@@ -50,7 +50,7 @@ internal sealed class NetworkHelper : IDisposable
                 WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory
             };
             foreach (string arg in new[] { "--network-helper", nonce, Environment.ProcessId.ToString(),
-                pid.ToString(), trace ? "trace" : "policy" }) info.ArgumentList.Add(arg);
+                pid.ToString(), cleanupOnly ? "cleanup" : trace ? "trace" : "policy" }) info.ArgumentList.Add(arg);
             using var child = Process.Start(info);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             await server.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
@@ -86,7 +86,8 @@ internal sealed class NetworkHelper : IDisposable
         {
             if (!OperatingSystem.IsWindows() || args.Length != 5 || !Guid.TryParseExact(args[1], "N", out _) ||
                 !int.TryParse(args[2], out int ownerId) || !int.TryParse(args[3], out int pid) ||
-                args[4] is not ("trace" or "policy")) return 2;
+                args[4] is not ("trace" or "policy" or "cleanup")) return 2;
+            if (args[4]=="cleanup" && ownerId!=pid) return 2;
             using var owner = Process.GetProcessById(ownerId);
             using var target = Process.GetProcessById(pid);
             if (owner.SessionId != target.SessionId || !string.Equals(owner.MainModule.FileName,
@@ -102,6 +103,7 @@ internal sealed class NetworkHelper : IDisposable
             using var input = new StreamReader(pipe);
             using var output = new StreamWriter(pipe) { AutoFlush = true };
             using var udp = new UdpActivity(args[4] == "trace");
+            using var counters = new WindowsActivity.TcpCounters(pid);
             udp.Select(pid);
             PolicyTrial trial = null;
             Task<string> job = null;
@@ -120,10 +122,19 @@ internal sealed class NetworkHelper : IDisposable
                         if (target.HasExited || owner.HasExited) return 0;
                     string cmd = read.Result;
                     if (cmd == null || cmd.Length > 64 || target.HasExited) break;
+                    if (args[4]=="cleanup" && cmd is not ("Hello" or "State") &&
+                        !cmd.StartsWith("Recover ",StringComparison.Ordinal)) return 5;
                     string reply;
                     if (cmd == "Hello") reply = (elevated ? "Elevated " : "Standard ") + app;
                     else if (cmd == "UDP") reply = udp.Drain();
+                    else if (cmd == "Samples") reply = System.Text.Json.JsonSerializer.Serialize(counters.Snapshot);
+                    else if (cmd == "Path")
+                    {
+                        try { reply = counters.Scan(); }
+                        catch (InvalidOperationException ex) { reply = ex.Message; }
+                    }
                     else if (cmd == "State") reply = State();
+                    else if (cmd == "Renew") { trial?.Renew(); reply = State(); }
                     else if (cmd == "Stop") { trial?.Stop(); reply = State(); }
                     else
                     {

@@ -33,14 +33,60 @@ internal sealed class WindowsActivity
     static extern uint GetPerTcpConnectionEStats(IntPtr row, int type, [Out] byte[] rw, uint version, uint length,
         IntPtr ros, uint rv, uint rl, [Out] byte[] rod, uint dv, uint dl);
 
-    // Windows exposes these counters only when the corresponding ESTATS collection is enabled.
-    // Never enable collection or change another process's connection.
-    static byte[] Stats(IntPtr row, int type, int length)
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetPerTcp6ConnectionEStats(IntPtr row, int type, [Out] byte[] rw, uint version, uint length,
+        IntPtr ros, uint rv, uint rl, [Out] byte[] rod, uint dv, uint dl);
+    [DllImport("iphlpapi.dll")]
+    static extern uint SetPerTcpConnectionEStats(IntPtr row, int type, byte[] rw, uint version, uint size, uint offset);
+    [DllImport("iphlpapi.dll")]
+    static extern uint SetPerTcp6ConnectionEStats(IntPtr row, int type, byte[] rw, uint version, uint size, uint offset);
+
+    // The IPv6 owner table puts State last, MIB_TCP6ROW puts it first.
+    static byte[] Stats(IntPtr row, bool v6, int type, int length, TcpCounters counters, string key)
     {
         var enabled = new byte[1];
         var data = new byte[length];
-        return GetPerTcpConnectionEStats(row, type, enabled, 0, 1, IntPtr.Zero, 0, 0, data, 0, (uint)length) == 0
-            && enabled[0] != 0 ? data : null;
+        uint code = v6 ? GetPerTcp6ConnectionEStats(row,type,enabled,0,1,IntPtr.Zero,0,0,data,0,(uint)length) :
+            GetPerTcpConnectionEStats(row,type,enabled,0,1,IntPtr.Zero,0,0,data,0,(uint)length);
+        if (type == 3 && counters != null)
+        {
+            counters.Visit(key, code, enabled[0] != 0, value =>
+                v6 ? SetPerTcp6ConnectionEStats(row,3,new[]{value},0,1,0) :
+                    SetPerTcpConnectionEStats(row,3,new[]{value},0,1,0));
+        }
+        return code == 0 && enabled[0] != 0 ? data : null;
+    }
+
+    internal sealed class TcpCounters : IDisposable
+    {
+        public readonly int Pid;
+        public Flow[] Snapshot { get; private set; } = Array.Empty<Flow>();
+        readonly HashSet<string> owned = new();
+        readonly HashSet<string> seen = new();
+        bool closing;
+        int available;
+        uint error;
+        public TcpCounters(int pid) => Pid = pid;
+        internal void Visit(string key, uint code, bool enabled, Func<byte,uint> change)
+        {
+            seen.Add(key);
+            if (code != 0) { error = code; return; }
+            if (enabled) available++;
+            if (closing ? !owned.Contains(key) || !enabled : enabled || owned.Count >= 64) return;
+            uint result = change(closing ? (byte)0 : (byte)1);
+            if (result != 0) error = result;
+            else if (!closing) owned.Add(key);
+        }
+        public string Scan()
+        {
+            seen.Clear(); available = 0; error = 0;
+            Snapshot = Read(true,false,true,this).Concat(Read(true,true,true,this))
+                .Where(f=>f.Count>0).Take(64).ToArray();
+            owned.IntersectWith(seen);
+            return $"TCP path counters   {available}/{seen.Count} readable   {owned.Count} enabled by SNI" +
+                (error == 0 ? "" : $"   Windows error {error}");
+        }
+        public void Dispose() { closing = true; if (owned.Count > 0) Scan(); }
     }
 
     static string Endpoint(IntPtr row, int offset, bool v6)
@@ -52,31 +98,53 @@ internal sealed class WindowsActivity
         return new IPEndPoint(address, port).ToString();
     }
 
-    internal static List<Flow> Read(bool tcp, bool v6, bool statistics = true)
+    internal static List<Flow> Read(bool tcp, bool v6, bool statistics = true, TcpCounters counters = null)
     {
         int size = 0, family = v6 ? 23 : 2;
         uint Query(IntPtr p) => tcp ? GetExtendedTcpTable(p, ref size, false, family, 5, 0)
             : GetExtendedUdpTable(p, ref size, false, family, 1, 0);
         var flows = new List<Flow>();
-        if (Query(IntPtr.Zero) != 122 || size < 4 || size > 16777216) return flows;
+        if (Query(IntPtr.Zero) != 122 || size < 4 || size > 16777216)
+        {
+            if (counters != null) throw new InvalidOperationException("TCP owner table unavailable");
+            return flows;
+        }
+        size += 65536;
         var buffer = Marshal.AllocHGlobal(size);
         try
         {
             int stride = tcp ? (v6 ? 56 : 24) : (v6 ? 28 : 12);
-            if (Query(buffer) != 0) return flows;
+            if (Query(buffer) != 0)
+            {
+                if (counters != null) throw new InvalidOperationException("TCP owner table changed");
+                return flows;
+            }
             int count = Math.Min(Marshal.ReadInt32(buffer), (size - 4) / stride);
             for (int i = 0; i < count; i++)
             {
                 var row = buffer + 4 + i * stride;
                 if (tcp && Marshal.ReadInt32(row, v6 ? 48 : 0) != 5) continue;
                 int pid = Marshal.ReadInt32(row, stride - 4);
+                if (counters != null && counters.Pid != pid) continue;
                 string local = Endpoint(row, tcp && !v6 ? 4 : 0, v6);
                 string remote = tcp ? Endpoint(row, v6 ? 24 : 12, v6) : null;
                 byte[] path = null, data = null;
-                if (statistics && tcp && !v6 && flows.Count < 512)
+                if (statistics && tcp && (flows.Count < 512 || counters != null))
                 {
-                    path = Stats(row, 3, 160);
-                    data = Stats(row, 1, 96);
+                    var native = row;
+                    try
+                    {
+                        if (v6)
+                        {
+                            native = Marshal.AllocHGlobal(52);
+                            Marshal.WriteInt32(native, 5);
+                            for (int k = 0; k < 48; k += 4)
+                                Marshal.WriteInt32(native, k + 4, Marshal.ReadInt32(row,k));
+                        }
+                        path = Stats(native,v6,3,160,counters,counters == null ? null : local + "/" + remote);
+                        if (counters == null) data = Stats(native,v6,1,96,null,null);
+                    }
+                    finally { if (native != row) Marshal.FreeHGlobal(native); }
                 }
                 flows.Add(new Flow(pid, local, remote, path == null ? 0 : BitConverter.ToUInt32(path, 128),
                     path == null ? 0 : BitConverter.ToUInt32(path, 124),
@@ -118,11 +186,18 @@ internal sealed class WindowsActivity
     int selected;
     string selectedFlow;
     long last;
-    public Activity Capture(string filter, string foreground)
+    public Activity Capture(string filter, string foreground, Flow[] snapshot = null)
     {
         var flows = Read(true, false).Concat(Read(true, true)).Concat(Read(false, false)).Concat(Read(false, true))
             .Where(f => f.Pid > 4 && f.Pid != Environment.ProcessId).ToArray();
         var apps = new Dictionary<int, string>();
+        if (snapshot?.Length > 0)
+        {
+            var byKey = snapshot.ToDictionary(f => f.Key);
+            for (int i = 0; i < flows.Length; i++)
+                if (flows[i].Count == 0 && byKey.TryGetValue(flows[i].Key, out var fromHelper))
+                    flows[i] = fromHelper;
+        }
         foreach (var id in flows.Select(f => f.Pid).Distinct())
         {
             try
@@ -186,6 +261,20 @@ internal sealed class WindowsActivity
                 $offload = Get-NetOffloadGlobalSetting
                 "Internet profile   Auto-tuning $($tcp.AutoTuningLevelLocal)   Congestion $($tcp.CongestionProvider)   ECN $($tcp.EcnCapability)   Timestamps $($tcp.Timestamps)"
                 "RSS $($offload.ReceiveSideScaling)   Receive segment coalescing $($offload.ReceiveSegmentCoalescing)"
+                $best = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+                    Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+                $cards = @(Get-NetAdapter -Physical | Where-Object Status -eq Up | ForEach-Object {
+                    $card = $_
+                    $props = @($card | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue |
+                        Where-Object RegistryKeyword -ne NetworkAddress | ForEach-Object {
+                            [pscustomobject]@{Key=$_.RegistryKeyword; Name=$_.DisplayName; Value=$_.DisplayValue; Choices=@($_.ValidDisplayValues)}
+                        })
+                    [pscustomobject]@{Name=$card.Name; Model=$card.InterfaceDescription; Provider=$card.DriverProvider;
+                        Driver=$card.DriverVersion; Media=[string]$card.PhysicalMediaType; Primary=($card.ifIndex -eq $best.ifIndex);
+                        Properties=$props}
+                })
+                '---SNI---'
+                ConvertTo-Json -InputObject $cards -Depth 6 -Compress
                 """);
             using var child = Process.Start(info);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
