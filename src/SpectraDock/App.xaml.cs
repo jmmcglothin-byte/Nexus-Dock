@@ -16,11 +16,6 @@ namespace SpectraDock
         protected override void OnStartup(StartupEventArgs e)
         {
             // Other modes are handled in Program.
-            if (e.Args.Length > 0 && e.Args[0] == "--network-helper")
-            {
-                Environment.Exit(NetworkIntelligence.NetworkHelper.Serve(e.Args));
-                return;
-            }
             if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
             {
                 Environment.Exit(QuitSignal.Run());

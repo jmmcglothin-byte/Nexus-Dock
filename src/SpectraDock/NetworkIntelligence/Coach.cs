@@ -548,6 +548,13 @@ internal sealed class Coach
             return;
         }
         if (attempted) return;
+        if (a.Datagram?.Flow != null)
+        {
+            before.Clear(); pending = Approval = null;
+            decision = "This game plays over UDP. TCP priority would only affect its background services." +
+                (options.AutoUdp ? " Watching UDP conditions." : " Automatic UDP priority is off.");
+            return;
+        }
         if (a.FlowKey != key)
         {
             before.Clear(); pending = Approval = null; key = a.FlowKey;

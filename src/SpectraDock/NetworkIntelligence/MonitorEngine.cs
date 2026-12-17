@@ -42,11 +42,11 @@ internal sealed class MeasurementLog
 {
     readonly Action<string> write;
     long next;
-    int windows, traced, flows, targets, gameSent, gameReceived, generalSent, generalReceived;
-    double variation, gameRtt, generalRtt;
+    int windows, traced, flows, targets, gameSent, gameReceived, generalSent, generalReceived, routerSent, routerReceived;
+    double variation, gameRtt, generalRtt, routerRtt;
     string app;
     public MeasurementLog(Action<string> output) => write = output;
-    public void Add(Activity a, bool connected, string trace, Peer server, NetworkProbe.Sample game, NetworkProbe.Sample general, string session)
+    public void Add(Activity a, bool connected, string trace, Peer server, NetworkProbe.Sample game, NetworkProbe.Sample general, string session, NetworkProbe.Sample router = null)
     {
         if (write == null || a.Pid <= 0) return;
         long now = Environment.TickCount64;
@@ -57,18 +57,19 @@ internal sealed class MeasurementLog
         if (server != null) targets++;
         if (game != null) { gameSent += game.Sent; gameReceived += game.Received; gameRtt += (game.MeanRttMs ?? 0) * game.Received; }
         if (general != null) { generalSent += general.Sent; generalReceived += general.Received; generalRtt += (general.MeanRttMs ?? 0) * general.Received; }
+        if (router != null) { routerSent += router.Sent; routerReceived += router.Received; routerRtt += (router.MeanRttMs ?? 0) * router.Received; }
         if (now < next) return;
         static string Ping(int sent, int received, double sum) => received == 0 ? $"no replies ({sent} sent)" : $"{sum / received:0.#} ms ({received}/{sent})";
         write($"Network: {app}, {windows} windows, traced {traced}, UDP flow {flows}" + (flows == 0 ? "" : $" (variation {variation / flows:0.#} ms)") +
-            $", server known {targets}, server ping {Ping(gameSent, gameReceived, gameRtt)}, general ping {Ping(generalSent, generalReceived, generalRtt)}" +
+            $", server known {targets}, server ping {Ping(gameSent, gameReceived, gameRtt)}, general ping {Ping(generalSent, generalReceived, generalRtt)}, router ping {Ping(routerSent, routerReceived, routerRtt)}" +
             (a.Rtt is double rtt ? $", TCP RTT {rtt:0.#} ms" : "") + (connected ? $". Trace {trace}" : ". " + session));
         Clear();
         next = now + 60000;
     }
     void Clear()
     {
-        windows = traced = flows = targets = gameSent = gameReceived = generalSent = generalReceived = 0;
-        variation = gameRtt = generalRtt = 0;
+        windows = traced = flows = targets = gameSent = gameReceived = generalSent = generalReceived = routerSent = routerReceived = 0;
+        variation = gameRtt = generalRtt = routerRtt = 0;
     }
 }
 
@@ -118,6 +119,8 @@ internal sealed class MonitorEngine : IDisposable
             var target = new TargetTracker();
             using var service = new TraceClient();
             var summary = new MeasurementLog(diagnostics);
+            string tracedServer = null, pathText = "";
+            Task<string> tracing = null;
             int serverPid = 0;
             try
             {
@@ -216,6 +219,22 @@ internal sealed class MonitorEngine : IDisposable
                         if (next?.Remote!=selectedServer?.Remote || serverPid!=a.Pid) game=null;
                         selectedServer=next;
                         serverPid=a.Pid;
+                        if (next != null && detector == null && next.Address != tracedServer && tracing is not { IsCompleted: false })
+                        {
+                            tracedServer = next.Address;
+                            pathText = "Measuring the route to the game server";
+                            tracing = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    var hops = await PathTrace.Measure(next.Address, token);
+                                    diagnostics?.Invoke("Network route: " + PathTrace.Describe(hops) + "   Hops " + PathTrace.Line(hops));
+                                    return PathTrace.Describe(hops);
+                                }
+                                catch (Exception ex) when (ex is System.Net.NetworkInformation.PingException or OperationCanceledException or InvalidOperationException) { return "Route could not be measured."; }
+                            });
+                        }
+                        if (tracing?.IsCompletedSuccessfully == true) pathText = tracing.Result;
                         string session=helper==null ? options.TraceUdp ? "Automatic tracing unavailable. "+service.Problem : "Tracing off" :
                             automatic ? "Automatic tracing" : "Administrator helper connected";
                         string trace=window.TraceStatus ?? window.Detail;
@@ -223,7 +242,7 @@ internal sealed class MonitorEngine : IDisposable
                         if(trace=="UDP trace active") trace="active · UDP and TCP telemetry permitted";
                         string peers=window.Peers?.Length>0 ? string.Join("\n",window.Peers.Select(p=>p.ToString())) : "No remote ETW events in this window.";
                         string discovery=$"{a.App}   PID {a.Pid}   {session}\nEndpoint discovery · ETW   {trace}\n"+
-                            EndpointProbes.Describe(next,game,options.Target,gateway,local,target.Quiet)+"\n"+peers;
+                            EndpointProbes.Describe(next,game,options.Target,gateway,local,target.Quiet)+(next==null || pathText=="" ? "" : "\nWhere the delay is   "+pathText)+"\n"+peers;
                         if (a.Rtt==null) telemetry+="\nTCP RTT unavailable. "+(a.Tcp==0 ? "No established TCP flow." :
                             !collectTcp ? "TCP counters disabled." : "Waiting for a fresh same-flow RTT counter delta.");
                         a = a with { Discovery=discovery, Datagram = window with { Gateway=local }, Details = a.Details + "\n" + udp.Summary(window.Detail) +
@@ -233,7 +252,7 @@ internal sealed class MonitorEngine : IDisposable
                             (tcp.IsCompletedSuccessfully ? tcp.Result : "Reading Windows TCP settings..."));
                         Latest = new(a.App, failure ?? (sample == null ? "Auto paused" : "Monitoring"), sample,
                             advice + " " + advisor.StorageWarning, dashboard, game);
-                        if (options.Active(a.App)) summary.Add(a, helper != null, trace, next, game, sample, session);
+                        if (options.Active(a.App)) summary.Add(a, helper != null, trace, next, game, sample, session, local);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                     catch (Exception ex)

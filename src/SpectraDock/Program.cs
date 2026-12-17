@@ -17,6 +17,7 @@ namespace SpectraDock
                 // Older versions registered a sign-in task that still starts this copy as administrator.
                 // Use it one last time to install the service, which also deletes the task.
                 case "--sensors": return HelperInstall.Current ? HelperInstall.RemoveOldTask() : HelperInstall.Install();
+                case "--network-helper": return NetworkIntelligence.NetworkHelper.Serve(args);
                 case "--taskbar-guard": return TaskbarGuard.Run(args);
             }
             App.Main();

@@ -722,6 +722,19 @@ var played=new Activity("game.exe",42,"UDP","","",Udp:1,Datagram:new UdpWindow("
 summary.Add(played,true,"active",new Peer("UDP","192.0.2.7",7777,10,10,1,60,3,"Likely gameplay",90),Probe(30),Probe(20),"");
 Check(minute==null,"summary waits a minute");
 
+// Priority for a UDP game must never be tried on its TCP background connections.
+fake=new FakeTrial();
+coach=new Coach(settings,fake,new SessionHistory(null),null);
+for(int i=0;i<6;i++) view=coach.Update(app with {Udp=1,Rtt=200,Datagram=quietWindow},good,"");
+Check(fake.Calls==0 && view.Decision.Contains("plays over UDP"),"TCP priority withheld while gameplay uses UDP");
+
+// Route summary separates home, provider and server, and never prints an address.
+var route=new PathTrace.Hop[]{new(1,.6,true,false),new(2,null,false,false),new(3,38,false,false),new(4,39,true,false),new(5,78,false,true)};
+Check(PathTrace.Describe(route)=="Home network 0.6 ms   First provider router 38 ms   Game server 78 ms" &&
+    PathTrace.Line(route)=="1:0.6p 2:- 3:38 4:39p 5:78*","route summary");
+Check(PathTrace.Private(System.Net.IPAddress.Parse("192.168.1.1")) && PathTrace.Private(System.Net.IPAddress.Parse("172.20.0.1")) &&
+    !PathTrace.Private(System.Net.IPAddress.Parse("172.32.0.1")) && !PathTrace.Private(System.Net.IPAddress.Parse("100.64.0.1")),"home address ranges");
+
 // SignalRGB frames: header, then three bytes per LED.
 byte[] Frame(int edge,int under,int rings,int cols,int rows,int missing=0)
 {

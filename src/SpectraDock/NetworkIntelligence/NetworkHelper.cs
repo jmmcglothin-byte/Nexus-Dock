@@ -88,6 +88,9 @@ internal sealed class NetworkHelper : ITelemetry, IDisposable
 
     public static int Serve(string[] args)
     {
+        // This thread blocks on the pipe. With a window dispatcher's context, the policy worker's continuations
+        // would queue to this same thread and never run, so no trial could be verified, stopped or finished.
+        SynchronizationContext.SetSynchronizationContext(null);
         try
         {
             if (!OperatingSystem.IsWindows() || args.Length != 5 || !Guid.TryParseExact(args[1], "N", out _) ||
