@@ -413,7 +413,7 @@ public partial class SettingsWindow
         Toggle("Collect TCP path counters",draft.CollectTcp,v=>draft=draft with {CollectTcp=v},
             "With the administrator helper, enable temporary RTT counters on the selected process only. Leave existing counters in place.");
         Locked(Toggle("Continuous verified priority",draft.Continuous,v=>draft=draft with {Continuous=v},
-            "Renew for 60 seconds while fresh same-flow TCP RTT or UDP arrival variation measurements continue to show at least 10% improvement."),
+            "First confirm the benefit by removing priority and measuring again. Then renew for 60 seconds while fresh same-flow TCP RTT or UDP arrival variation stays at least 10% better."),
             draft.OptimizationMode!=Optimization.Autonomous,"Requires Autonomous mode and approval for a named executable.");
         Hint("Silent monitors without notifications or automatic changes. Interactive requests approval. Autonomous may trial TCP and optionally UDP priority only for the authorized executable. Other apps still need approval.");
         if (string.IsNullOrEmpty(draft.AuthorizedApp) && PolicyTrial.SafeName(draft.Application))
@@ -429,7 +429,7 @@ public partial class SettingsWindow
         Toggle("Trace UDP and TCP endpoints", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
             "Uses Windows event tracing when permitted. Ranks active UDP peers and measures ICMP separately. No payloads or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
-            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three steady ICMP intervals above it by at least 10 ms, 25% and three median absolute deviations. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
+            "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals, then removes it and measures again before reporting a benefit. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three steady ICMP intervals above it by at least 10 ms, 25% and three median absolute deviations. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
             "Top left of the primary screen for windowed and borderless apps.");
         if (advancedNetwork)

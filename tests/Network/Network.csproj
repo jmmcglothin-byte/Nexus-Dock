@@ -9,5 +9,6 @@
     <EmbeddedResource Include="../../src/NexusDock/NetworkIntelligence/Trial.ps1" LogicalName="NetworkTrial" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
     <Compile Include="../../src/NexusDock/NetworkIntelligence/*.cs" />
+    <Compile Include="../../src/NexusDock/Services/RgbFrame.cs" />
   </ItemGroup>
 </Project>

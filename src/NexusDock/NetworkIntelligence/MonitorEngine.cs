@@ -78,6 +78,7 @@ internal sealed class MonitorEngine : IDisposable
             var nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
             var topology = "";
             Peer selectedServer = null;
+            var target = new TargetTracker();
             int serverPid = 0;
             try
             {
@@ -162,7 +163,7 @@ internal sealed class MonitorEngine : IDisposable
                             try { window = System.Text.Json.JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing")); }
                             catch (Exception) { window = new("Elevated UDP helper disconnected"); }
                         }
-                        var next = options.Active(a.App) ? EndpointDiscovery.Select(window.Peers) : null;
+                        var next = target.Update(options.Active(a.App) ? a.Pid : 0, options.Active(a.App) ? window.Peers : null, Environment.TickCount64);
                         if (next?.Remote!=selectedServer?.Remote || serverPid!=a.Pid) game=null;
                         selectedServer=next;
                         serverPid=a.Pid;
@@ -172,7 +173,7 @@ internal sealed class MonitorEngine : IDisposable
                         if(trace=="UDP trace active") trace="active · UDP and TCP telemetry permitted";
                         string peers=window.Peers?.Length>0 ? string.Join("\n",window.Peers.Select(p=>p.ToString())) : "No remote ETW events in this window.";
                         string discovery=$"{a.App}   PID {a.Pid}   {session}\nEndpoint discovery · ETW   {trace}\n"+
-                            EndpointProbes.Describe(next,game,options.Target,gateway,local)+"\n"+peers;
+                            EndpointProbes.Describe(next,game,options.Target,gateway,local,target.Quiet)+"\n"+peers;
                         if (a.Rtt==null) telemetry+="\nTCP RTT unavailable. "+(a.Tcp==0 ? "No established TCP flow." :
                             !collectTcp ? "TCP counters disabled." : "Waiting for a fresh same-flow RTT counter delta.");
                         a = a with { Discovery=discovery, Datagram = window with { Gateway=local }, Details = a.Details + "\n" + udp.Summary(window.Detail) +

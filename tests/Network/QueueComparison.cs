@@ -11,16 +11,16 @@ internal static class QueueComparison
         using var server=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         using var client=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         client.Connect((IPEndPoint)server.Client.LocalEndPoint);
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(75));
         var token=timeout.Token;
         var policy=new FakeTrial();
         var history=new SessionHistory(null);
         var coach=new Coach(new Options(Monitoring.Auto,OptimizationMode:Optimization.Autonomous,
             AuthorizedApp:"queue.exe",TraceUdp:true,AutoUdp:true,Continuous:!withdrawal),policy,history,null);
         var samples=new List<double>();
-        for(int phase=-3;phase<(withdrawal?11:8);phase++)
+        for(int phase=-3;phase<(withdrawal?11:16);phase++)
         {
-            bool backlog=phase>=0 && (withdrawal || phase<7);
+            bool backlog=phase>=0 && (withdrawal || phase<15);
             bool priority=policy.Verified;
             var times=new List<double>();
             var clock=Stopwatch.StartNew();
@@ -57,8 +57,8 @@ internal static class QueueComparison
             Console.WriteLine($"504 UDP echoes. Simulated backlog before {row.UdpBaseline:F2}, priority {row.UdpDuring:F2}, after {row.UdpAfter:F2} ms.");
             return;
         }
-        if(policy.Calls!=1 || policy.Renewals!=1 || policy.Stops!=1 || policy.Busy)
+        if(policy.Calls!=2 || policy.Renewals!=1 || policy.Stops!=2 || policy.Busy)
             throw new Exception("Queue comparison inconclusive");
-        Console.WriteLine($"396 UDP echoes, simulated probe delay. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Renewal then rollback verified.");
+        Console.WriteLine($"684 UDP echoes, simulated probe delay. Baseline {samples.Take(3).Average():F2} ms, simulated priority {samples.Skip(4).Take(3).Average():F2} ms. Removal check, resumed renewal and rollback verified.");
     }
 }

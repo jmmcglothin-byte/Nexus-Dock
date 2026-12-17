@@ -37,6 +37,36 @@ internal sealed class PolicyTrial : ITrial
             throw new InvalidDataException("Invalid recovery record. No policies changed.");
         return record.Id;
     }
+    static bool Unreadable(string text)
+    {
+        try { ReadId(text); return false; }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException) { return true; }
+    }
+    // Trial policies live in ActiveStore and end when Windows restarts. A damaged record from before
+    // the last start therefore guards nothing. Uptime includes Fast Startup, where policies may remain.
+    // A readable record is always verified through the administrator helper instead.
+    internal bool RetireDamagedRecord(DateTime startedUtc)
+    {
+        try
+        {
+            if (!File.Exists(journal) || !Unreadable(File.ReadAllText(journal))) return false;
+            if (File.GetLastWriteTimeUtc(journal) >= startedUtc.AddMinutes(-5))
+            {
+                Status = DamagedRecord;
+                return false;
+            }
+            File.Move(journal, journal + ".damaged", true);
+            Status = "Damaged recovery record retired. Windows has restarted since, which ends temporary policies.";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status = "Recovery record could not be checked. " + ex.Message;
+            return false;
+        }
+    }
+    const string DamagedRecord = "Recovery record damaged. Restart Windows to end any temporary policy, then reopen SpectraDock.";
+    static DateTime WindowsStartedUtc => DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64);
     public bool Busy => Volatile.Read(ref busy) != 0;
     public bool Verified => verified && !cancel;
     public string Message => Status;
@@ -67,13 +97,18 @@ internal sealed class PolicyTrial : ITrial
         sample.Timestamp <= DateTimeOffset.UtcNow && DateTimeOffset.UtcNow - sample.Timestamp < TimeSpan.FromSeconds(30);
 
     public void Stop() => cancel = true;
-    public void Recover() { if (RecoveryPending) Start("", "Recover"); }
+    public void Recover()
+    {
+        if (!RecoveryPending || RetireDamagedRecord(WindowsStartedUtc)) return;
+        if (Status != DamagedRecord) Start("", "Recover");
+    }
     public async Task RetryCleanupAsync()
     {
         if (!RecoveryPending || Interlocked.Exchange(ref busy,1)!=0) return;
         try
         {
             Status = "Checking journaled policy";
+            if (RetireDamagedRecord(WindowsStartedUtc) || Status == DamagedRecord) return;
             var id = ReadId(File.ReadAllText(journal));
             using var me = Process.GetCurrentProcess();
             using var cleanup = await NetworkHelper.Launch(me.Id,me.ProcessName+".exe",false,cleanupOnly:true);
@@ -121,8 +156,11 @@ internal sealed class PolicyTrial : ITrial
                 if (protocol != "Recover" && !cancel)
                 {
                     var id = Guid.NewGuid();
-                    File.WriteAllText(journal + ".tmp", JsonSerializer.Serialize(
-                        new Recovery(id, app, protocol, DateTimeOffset.UtcNow)));
+                    using (var record = new FileStream(journal + ".tmp", FileMode.Create, FileAccess.Write))
+                    {
+                        JsonSerializer.Serialize(record, new Recovery(id, app, protocol, DateTimeOffset.UtcNow));
+                        record.Flush(true);
+                    }
                     File.Move(journal + ".tmp", journal);
                     var reason = await Execute(id, app, protocol);
                     if(ReadId(File.ReadAllText(journal))!=id) throw new IOException("Journal changed.");

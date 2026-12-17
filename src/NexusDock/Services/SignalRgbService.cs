@@ -40,6 +40,7 @@ namespace NexusDock.Services
         private Color[] _frame = new Color[MaxLeds];
         private DateTime _lastFrame = DateTime.MinValue;
         private readonly object _gate = new object();
+        private bool _badFrameLogged;
 
         public event Action FrameReceived;
 
@@ -99,6 +100,12 @@ namespace NexusDock.Services
             }
             else { header = 5; count = b[4]; }
             if (count == 0 || b[4] == 0) { _lastFrame = DateTime.MinValue; FrameReceived?.Invoke(); return; }
+            if (!RgbFrame.Fits(b, UnderglowLeds + RingLeds, MaxLeds))
+            {
+                if (!_badFrameLogged) Log.Info("SignalRGB frame ignored: LED counts don't match its size");
+                _badFrameLogged = true;
+                return;
+            }
             int proto = header == 9 ? 2 : 1;
             if (proto != Protocol || (proto == 2 && (b[7] != GlassCols || b[8] != GlassRows)))
                 Log.Info(proto == 2 ? $"SignalRGB add-on: 1.2.0 or later, Glass zone {b[7]}x{b[8]}" : "SignalRGB add-on: older version (no Glass zone)");

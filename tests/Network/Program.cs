@@ -130,12 +130,24 @@ coach.Approval=view.ApprovalKey;
 coach.Update(app,good,"");
 Check(fake.Busy,"interactive approval accepted");
 coach.Update(app,good,"");
-for(int i=0;i<3;i++) view=coach.Update(app with {Rtt=75},good,"");
-Check(fake.Busy && view.Events.Contains("Observed improvement"),"same-flow improvement measured");
 coach.Update(app with {FlowKey="different"}, good,"");
 Check(!fake.Busy,"changed flow stops trial");
 coach.Finish();
-Check(sessions.Rows.Last().During==75,"validated measurement saved");
+foreach(bool returns in new[]{true,false})
+{
+    fake=new FakeTrial();
+    var controls=new SessionHistory(null);
+    coach=new Coach(settings,fake,controls,null);
+    for(int i=0;i<4;i++) coach.Update(app,good,"");
+    for(int i=0;i<3;i++) view=coach.Update(app with {Rtt=75},good,"");
+    Check(!fake.Busy && fake.Stops==1 && view.State==SniState.Rollback,"TCP priority withdrawn before claiming improvement");
+    for(int i=0;i<4;i++) view=coach.Update(app with {Rtt=returns?100:75},good,"");
+    Check((view.State==SniState.Success)==returns && view.Decision.Contains(returns?"Lower RTT":"No consistent"),
+        "TCP benefit requires latency to return after removal "+returns);
+    coach.Finish();
+    Check(fake.Calls==1 && controls.Rows.Last() is {During:75,UdpAfter:null} row && row.TcpAfter==(returns?100:75),"matched TCP control saved");
+    if(returns) sessions.Add(controls.Rows.Last());
+}
 foreach(var mode in Enum.GetValues<Optimization>())
 {
     fake=new FakeTrial();
@@ -271,10 +283,13 @@ catch(InvalidDataException) { Console.WriteLine("PASS invalid journal rejected")
 fake=new FakeTrial();
 coach=new Coach(settings with {Continuous=true},fake,new SessionHistory(null),null);
 for(int i=0;i<4;i++) coach.Update(app,good,inventory);
-for(int i=0;i<8;i++) coach.Update(app with {Rtt=70},good,inventory);
+for(int i=0;i<3;i++) coach.Update(app with {Rtt=70},good,inventory);
+for(int i=0;i<4;i++) coach.Update(app,good,inventory);
+Check(fake.Calls==2 && fake.Busy && fake.Renewals==0,"continuous priority resumes only after a confirmed benefit");
+for(int i=0;i<9;i++) coach.Update(app with {Rtt=70},good,inventory);
 Check(fake.Renewals==6,"continuous renewal after three good intervals");
 for(int i=0;i<5;i++) coach.Update(app with {Rtt=110},good,inventory);
-Check(fake.Stops==1 && !fake.Busy,"rolling regression ends renewal");
+Check(fake.Stops==2 && !fake.Busy,"rolling regression ends renewal");
 fake=new FakeTrial();
 coach=new Coach(settings with {Tune=false},fake,new SessionHistory(null),null);
 for(int i=0;i<5;i++) coach.Update(app,good,inventory);
@@ -307,9 +322,12 @@ foreach (var changed in new UdpWindow[]{null, stream.Datagram with {Flow="differ
     Check(fake.Protocol=="UDP" && fake.Busy && view.Adapter.Items.Single().Proposed=="Disabled","sustained UDP evidence and adapter review");
     coach.Update(stream,null,inventory);
     for(int i=0;i<3;i++) coach.Update(stream with {Datagram=stream.Datagram with {Variation=10}},null,inventory);
-    Check(fake.Renewals==1,"UDP renewal after verified improvement only");
+    Check(fake.Renewals==0 && !fake.Busy,"UDP priority withdrawn before claiming improvement");
+    for(int i=0;i<4;i++) coach.Update(stream,null,inventory);
+    for(int i=0;i<4;i++) coach.Update(stream with {Datagram=stream.Datagram with {Variation=10}},null,inventory);
+    Check(fake.Calls==2 && fake.Renewals==1,"UDP renewal after verified improvement only");
     coach.Update(stream with {Datagram=changed},null,inventory);
-    Check(fake.Stops==1 && !fake.Busy,"UDP lost evidence or regression rollback");
+    Check(fake.Stops==2 && !fake.Busy,"UDP lost evidence or regression rollback");
     coach.Finish();
     Check(records.Rows.Single() is {Baseline:null, During:null, UdpBaseline:16, UdpIntervals:>=3} && coach.LastReport.Contains("UDP arrival variation") && !coach.LastReport.Contains("private-peer"),"UDP isolated from TCP history and peer redacted");
 }
@@ -385,11 +403,12 @@ foreach(var shift in new[]{new BackgroundRate(0,0),new BackgroundRate(1200,0),ne
     coach=new Coach(udpOptions,fake,records,null);
     for(int i=0;i<3;i++) coach.Update(stream with {Datagram=stream.Datagram with {Variation=6}},Probe(25),inventory);
     var busyStream=stream with {Datagram=stream.Datagram with {Background=upload}};
-    for(int i=0;i<7;i++) coach.Update(i<4?busyStream:busyStream with {Datagram=busyStream.Datagram with {Variation=12}},Probe(50),inventory);
-    Check(fake.Renewals==1,"consistent improvement with competing uploads renews");
+    var eased=busyStream with {Datagram=busyStream.Datagram with {Variation=12}};
+    for(int i=0;i<15;i++) coach.Update(i<4 || i is >=7 and <11 ? busyStream : eased,Probe(50),inventory);
+    Check(fake.Calls==2 && fake.Renewals==1,"consistent improvement with competing uploads renews");
     coach.Update(stream with {Datagram=stream.Datagram with {Background=shift,Variation=5}},null,inventory);
     coach.Finish();
-    Check(fake.Stops==1 && records.Rows.Single() is {UdpLoad:TrafficLoad.Upload,UdpOutcome:UdpOutcome.Inconclusive},
+    Check(fake.Stops==2 && records.Rows.Single() is {UdpLoad:TrafficLoad.Upload,UdpOutcome:UdpOutcome.Inconclusive},
         "changed traffic invalidates UDP outcome and triggers rollback");
 }
 fake=new FakeTrial();
@@ -507,8 +526,10 @@ Check(coach.Update(stream,good,"").State==SniState.Detected &&
 Check(coach.Update(stream,good,"").State==SniState.Optimizing,"optimization state");
 coach.Update(stream,good,"");
 for(int i=0;i<3;i++) view=coach.Update(stream with {Datagram=stream.Datagram with {Variation=10}},good,"");
+Check(view.State==SniState.Rollback,"removal check state");
+for(int i=0;i<4;i++) view=coach.Update(stream,good,"");
 Check(view.State==SniState.Success && coach.Update(stream with {Datagram=null},good,"").State==SniState.Rollback,
-    "one-shot improvement and rollback states");
+    "confirmed improvement and rollback states");
 coach=new Coach(settings with {OptimizationMode=Optimization.Interactive},new FakeTrial(),new SessionHistory(null),null);
 coach.Update(app,good,"");
 coach.Update(app,good,"");
@@ -592,6 +613,115 @@ foreach(bool localDelay in new[]{false,true})
     }
     Check(paths.StablePressure!=localDelay && paths.LocalDelay==localDelay,"separate gateway elevation from possible WAN delay "+localDelay);
 }
+// Server bursts are one update. Perfect pacing must never look degraded, and real jitter must still show.
+UdpWindow Paced(double hz,int burst,double jitter)
+{
+    using var timing=new UdpActivity(false);
+    timing.Select(42);
+    byte[] outbound={42,0,0,0,64,0,0,0,192,0,2,1,127,0,0,1,30,97,2,0};
+    byte[] inbound={42,0,0,0,64,0,0,0,127,0,0,1,192,0,2,1,2,0,30,97};
+    int tick=0;
+    for(double at=0;at<4000;at+=1000/hz,tick++)
+    {
+        double shift=tick%3==0?jitter:0;
+        for(int n=0;n<burst;n++) timing.Record(43,inbound,at+shift+n*.2);
+        timing.Record(42,outbound,at+shift+1);
+    }
+    return timing.ReadWindow();
+}
+foreach(double hz in new[]{20d,30,60,128})
+    foreach(int burst in new[]{1,2,3,8})
+        Check(Paced(hz,burst,0) is {Flow:not null, Variation: <1},$"steady {hz} Hz server with {burst} datagrams per update");
+Check(Paced(30,2,20).Variation>12,"delayed updates still raise arrival variation");
+coach=new Coach(new Options(Monitoring.Auto,Learn:true),null,new SessionHistory(null),null);
+for(int i=0;i<6;i++) view=coach.Update(stream with {Datagram=Paced(30,2,0)},good,inventory);
+Check(view.State!=SniState.Degraded && view.Adapter.Items.Length==0,"steady burst server is not degraded and needs no adapter change");
+
+// A policy without any effect must rarely be reported as a benefit.
+var random=new Random(7);
+double Normal() => Math.Sqrt(-2*Math.Log(1-random.NextDouble()))*Math.Cos(2*Math.PI*random.NextDouble());
+int noEffectTrials=0, noEffectClaims=0, realTrials=0, realClaims=0;
+foreach(bool effective in new[]{false,true})
+    for(int run=0;run<2000;run++)
+    {
+        fake=new FakeTrial();
+        coach=new Coach(settings,fake,new SessionHistory(null),null);
+        bool claimed=false;
+        for(int i=0;i<40;i++)
+        {
+            double rtt=Math.Max(10,100*(1+.15*Normal()))*(effective && fake.Busy?.5:1);
+            claimed|=coach.Update(app with {Rtt=rtt},good,"").State==SniState.Success;
+        }
+        if(effective) { realTrials+=fake.Calls; if(claimed) realClaims++; }
+        else { noEffectTrials+=fake.Calls; if(claimed) noEffectClaims++; }
+    }
+Check(noEffectTrials>1500 && noEffectClaims<noEffectTrials*.05,$"ineffective policy claims {noEffectClaims}/{noEffectTrials}");
+Check(realTrials>1500 && realClaims>realTrials*.8,$"effective policy confirmed {realClaims}/{realTrials}");
+
+// Endpoint persistence, brief contacts and target stability.
+void Play(EndpointDiscovery book,string ip,int port=7777)
+{
+    for(int i=0;i<240;i++) book.Record(false,System.Net.IPAddress.Parse(ip),port,i%2==0,100,100+i*16);
+}
+foreach(int silent in new[]{30000,60000})
+{
+    var book=new EndpointDiscovery();
+    var tracker=new TargetTracker();
+    Peer held=null;
+    long clock=0;
+    for(int i=0;i<3;i++) { Play(book,"192.0.2.7"); held=tracker.Update(42,book.Drain(4000),clock+=4000); }
+    Check(held?.Address=="192.0.2.7" && !tracker.Quiet,"gameplay target established");
+    for(int t=0;t<silent;t+=5000) held=tracker.Update(42,book.Drain(5000),clock+=5000);
+    Check((held!=null)==(silent==30000) && tracker.Quiet==(silent==30000),$"target after {silent/1000} quiet seconds");
+    Play(book,"192.0.2.7");
+    Check((tracker.Update(42,book.Drain(4000),clock+=4000)!=null && !tracker.Quiet)==(silent==30000),"return after silence "+silent);
+    Check(tracker.Update(43,null,clock)==null,"process change clears target");
+}
+{
+    var book=new EndpointDiscovery();
+    Peer[] seen=null;
+    for(int n=0;n<3;n++)
+    {
+        for(int i=0;i<200;i++) book.Record(false,System.Net.IPAddress.Parse("198.51.100."+(i+1)),3478,true,60,i*.1);
+        Play(book,"192.0.2.7");
+        seen=book.Drain(4000);
+    }
+    Check(seen.Length<=64 && EndpointDiscovery.Select(seen)?.Address=="192.0.2.7","brief contacts cannot crowd out gameplay");
+    var tracker=new TargetTracker();
+    tracker.Update(42,seen,0);
+    var rival=EndpointDiscovery.Select(seen) with {Address="192.0.2.9",Frequency=500};
+    Check(tracker.Update(42,seen.Prepend(rival).ToArray(),4000).Address=="192.0.2.7","qualifying target is not replaced by a busier peer");
+    Check(tracker.Update(42,new[]{rival},8000).Address=="192.0.2.9","replacement accepted once the target stops");
+}
+
+// Damaged recovery records clear only when Windows has restarted since. Readable ones never clear this way.
+var records2=Directory.CreateTempSubdirectory().FullName;
+try
+{
+    string record=Path.Combine(records2,"network-trial.id");
+    foreach(string text in new[]{"","{","null",Guid.NewGuid().ToString("N")})
+    {
+        bool damaged=text.Length<32;
+        File.WriteAllText(record,text);
+        var guard=new PolicyTrial(records2);
+        Check(!guard.RetireDamagedRecord(DateTime.UtcNow.AddHours(-1)) && guard.RecoveryPending,"record from this Windows session kept");
+        Check(guard.RetireDamagedRecord(DateTime.UtcNow.AddHours(1))==damaged && guard.RecoveryPending!=damaged,"only a damaged record from before a restart is retired");
+    }
+}
+finally { Directory.Delete(records2,true); }
+
+// SignalRGB frames: header, then three bytes per LED.
+byte[] Frame(int edge,int under,int rings,int cols,int rows,int missing=0)
+{
+    var frame=new byte[9+(edge+under+rings+cols*rows)*3-missing];
+    new byte[]{78,88,68,2,(byte)edge,(byte)under,(byte)rings,(byte)cols,(byte)rows}.CopyTo(frame,0);
+    return frame;
+}
+bool Fits(byte[] frame) => NexusDock.Services.RgbFrame.Fits(frame,15,255);
+Check(Fits(Frame(48,12,3,24,3)) && Fits(Frame(240,12,3,0,0)),"current and largest RGB frames accepted");
+Check(!Fits(Frame(250,12,3,0,0)) && !Fits(Frame(48,12,3,24,3,1)) && !Fits(Frame(48,0,0,24,3)) &&
+    !Fits(Frame(48,12,3,200,200)),"oversized, truncated or mismatched RGB frames rejected");
+Check(Fits(new byte[5+41*3].Select((_,i)=>i<5?new byte[]{78,88,68,1,41}[i]:(byte)0).ToArray()) && !Fits(new byte[]{78,88,68,1,41}),"legacy RGB frames");
 class FakeTrial : ITrial
 {
     public int Renewals;

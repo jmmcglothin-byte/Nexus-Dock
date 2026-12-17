@@ -52,21 +52,29 @@ internal sealed class UdpActivity : IDisposable
     readonly Dictionary<string, Timing> flows = new();
     sealed class Timing
     {
-        public int Sends, Receives;
+        // Servers often split one update into several datagrams. Datagrams within this span of the
+        // first are one update, so variation compares the spacing of updates rather than fragments.
+        const double BurstMs = 3;
+        public int Sends, Receives, Updates;
         public double First, Last, Gap, Variation;
+        double update;
         public long LastDelivery;
         public bool Invalid;
         public void Add(double time)
         {
-            if (Receives++ == 0) First = time;
-            else
+            if (Receives++ == 0)
             {
-                double delta = time - Last;
-                if (delta < 0 || delta > 500) Invalid = true;
-                if (Receives > 2) Variation += Math.Abs(delta - Gap);
-                Gap = delta;
+                First = Last = update = time;
+                Updates = 1;
+                return;
             }
+            if (time < Last || time - Last > 500) Invalid = true;
             Last = time;
+            double delta = time - update;
+            if (delta < BurstMs) return;
+            if (++Updates > 2) Variation += Math.Abs(delta - Gap);
+            Gap = delta;
+            update = time;
         }
     }
     public string Status => status;
@@ -165,7 +173,13 @@ internal sealed class UdpActivity : IDisposable
             string key = local + "/" + peer;
             if (!flows.TryGetValue(key, out var flow))
             {
-                if (flows.Count >= 32) return;
+                if (flows.Count >= 32)
+                {
+                    // Make room for a new flow by dropping a contact that never became a stream.
+                    var idle = flows.Where(x => x.Value.Receives + x.Value.Sends <= 2).OrderBy(x => x.Value.Receives + x.Value.Sends).FirstOrDefault();
+                    if (idle.Key == null) return;
+                    flows.Remove(idle.Key);
+                }
                 flows[key] = flow = new Timing();
             }
             if (age is < -100 or > 2500) flow.Invalid = true;
@@ -191,10 +205,10 @@ internal sealed class UdpActivity : IDisposable
             var top = flows.OrderByDescending(x => x.Value.Receives).FirstOrDefault();
             var t = top.Value;
             UdpWindow result = new(value);
-            if (t is { Invalid:false, Sends: >= 5, Receives: >= 30 } && t.Receives >= received * .8 &&
+            if (t is { Invalid:false, Sends: >= 5, Receives: >= 30, Updates: >= 15 } && t.Receives >= received * .8 &&
                 Environment.TickCount64 - t.LastDelivery <= 2500 && t.Last - t.First is >= 1000 and <= 15000)
             {
-                double variation = t.Variation / (t.Receives - 2);
+                double variation = t.Variation / (t.Updates - 2);
                 double rate = 1000 * (t.Receives - 1) / (t.Last - t.First);
                 result = new(value + $"\nDominant UDP peer {top.Key.Substring(top.Key.IndexOf('/')+1)}   {rate:0.#}/s in   Arrival variation {variation:0.#} ms (not RTT)",
                     top.Key, variation, rate, SendsPerReceive:(double)t.Sends/t.Receives);

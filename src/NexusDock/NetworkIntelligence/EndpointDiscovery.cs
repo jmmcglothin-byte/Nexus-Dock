@@ -27,7 +27,9 @@ internal sealed class EndpointDiscovery
         public double First, Last;
     }
     readonly Dictionary<(bool Tcp,IPAddress Ip,int Port),Counts> current = new();
-    Dictionary<(bool Tcp,IPAddress Ip,int Port),int> streak = new();
+    // Persistence survives short silences such as loading screens. Silent is milliseconds without traffic.
+    internal const int QuietLimitMs=45000;
+    Dictionary<(bool Tcp,IPAddress Ip,int Port),(int Windows,double Silent)> streak = new();
 
     public void Record(bool tcp, IPAddress ip, int port, bool send, uint bytes, double time)
     {
@@ -37,7 +39,7 @@ internal sealed class EndpointDiscovery
         var key=(tcp,ip,port);
         if (!current.TryGetValue(key,out var c))
         {
-            if(current.Count>=64) return;
+            if(current.Count>=64 && !DropBriefContact()) return;
             current[key]=c=new Counts {First=time};
         }
         if(send) c.Outgoing++; else c.Incoming++;
@@ -45,14 +47,23 @@ internal sealed class EndpointDiscovery
         c.Last=time;
     }
 
+    // Server browsers and peer discovery can touch many addresses before the match starts.
+    bool DropBriefContact()
+    {
+        var brief=current.Where(x=>x.Value.Outgoing+x.Value.Incoming<=2 && !streak.ContainsKey(x.Key))
+            .OrderBy(x=>x.Value.Outgoing+x.Value.Incoming).ThenBy(x=>x.Value.Last).Select(x=>x.Key).Take(1).ToArray();
+        return brief.Length==1 && current.Remove(brief[0]);
+    }
+
     public void Clear() { current.Clear(); streak.Clear(); }
     public Peer[] Drain(double elapsed)
     {
-        var next=new Dictionary<(bool,IPAddress,int),int>();
+        var next=new Dictionary<(bool,IPAddress,int),(int Windows,double Silent)>();
         var peers=new List<Peer>();
         foreach(var (key,c) in current)
         {
-            int n=next[key]=Math.Min(10000,streak.GetValueOrDefault(key)+1);
+            int n=Math.Min(10000,streak.GetValueOrDefault(key).Windows+1);
+            next[key]=(n,0);
             double hz=1000d*(c.Incoming+c.Outgoing)/Math.Max(elapsed,c.Last-c.First);
             bool both=c.Outgoing>0 && c.Incoming>0;
             bool sustained=both && n>=2 && c.Last-c.First>=800;
@@ -70,6 +81,9 @@ internal sealed class EndpointDiscovery
             };
             peers.Add(new(key.Tcp?"TCP":"UDP",key.Ip.ToString(),key.Port,c.Outgoing,c.Incoming,c.Bytes,hz,n,role,score));
         }
+        foreach(var (key,old) in streak)
+            if(!next.ContainsKey(key) && !key.Tcp && old.Windows>=2 && old.Silent+elapsed<=QuietLimitMs && next.Count<256)
+                next[key]=(old.Windows,old.Silent+elapsed);
         current.Clear();
         streak=next;
         return peers.OrderByDescending(x=>x.Role=="Likely gameplay").ThenByDescending(x=>x.Confidence)
@@ -77,8 +91,28 @@ internal sealed class EndpointDiscovery
     }
 
     public static Peer Select(Peer[] peers,bool allowLoopback=false) =>
-        peers?.FirstOrDefault(p=>p.Role=="Likely gameplay" && p.Confidence>=74 &&
-            (allowLoopback || !IPAddress.IsLoopback(IPAddress.Parse(p.Address))));
+        peers?.FirstOrDefault(p=>Qualifies(p,allowLoopback));
+    internal static bool Qualifies(Peer p,bool allowLoopback=false) => p.Role=="Likely gameplay" && p.Confidence>=74 &&
+        (allowLoopback || !IPAddress.IsLoopback(IPAddress.Parse(p.Address)));
+}
+
+// Keeps one gameplay target steady. A quiet target is held briefly. A qualifying replacement takes over
+// only once the current target no longer qualifies.
+internal sealed class TargetTracker
+{
+    int pid;
+    long seen;
+    public Peer Current { get; private set; }
+    public bool Quiet { get; private set; }
+    public Peer Update(int owner,Peer[] peers,long now)
+    {
+        if(owner!=pid) { pid=owner; Current=null; }
+        var next=peers?.FirstOrDefault(p=>p.Remote==Current?.Remote && EndpointDiscovery.Qualifies(p)) ?? EndpointDiscovery.Select(peers);
+        if(next!=null) { Current=next; seen=now; }
+        else if(now-seen>EndpointDiscovery.QuietLimitMs) Current=null;
+        Quiet=Current!=null && next==null;
+        return Current;
+    }
 }
 
 internal static class EndpointProbes
@@ -103,12 +137,12 @@ internal static class EndpointProbes
         try { return await NetworkProbe.MeasureAsync(ip,2,token); }
         catch(Exception ex) when(ex is PingException or SocketException or ArgumentException or InvalidOperationException) { return new(DateTimeOffset.UtcNow,ip,0,0,null,null); }
     }
-    public static string Describe(Peer selected,NetworkProbe.Sample game,string internet,string gateway,NetworkProbe.Sample local)
+    public static string Describe(Peer selected,NetworkProbe.Sample game,string internet,string gateway,NetworkProbe.Sample local,bool quiet=false)
     {
         static string Reading(NetworkProbe.Sample sample) => sample?.MeanRttMs is double ms ?
             $"{ms:0.#} ms, {sample.Received}/{sample.Sent} replies" : "unavailable (no usable ICMP replies)";
         string target=selected==null ? $"Gameplay target pending. Using {internet} for general ICMP only. No persistent high-confidence bidirectional UDP peer." :
-            $"Selected gameplay server   {selected.Remote}   {selected.Confidence}/100 · persistent bidirectional UDP\nGame ICMP target   {selected.Address}   "+
+            $"Selected gameplay server   {selected.Remote}   {selected.Confidence}/100 · {(quiet ? "quiet, holding target briefly" : "persistent bidirectional UDP")}\nGame ICMP target   {selected.Address}   "+
             (game?.Target==selected.Address ? Reading(game) : "awaiting replies");
         return target+"\nGeneral ICMP   "+internet+"   Gateway ICMP   "+(gateway==null?"unavailable":gateway+"   "+Reading(local));
     }
