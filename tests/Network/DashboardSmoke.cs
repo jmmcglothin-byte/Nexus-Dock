@@ -54,7 +54,9 @@ public partial class SettingsWindow
         border.UpdateLayout();
         var labels = _root.Children.OfType<TextBlock>().Select(b => b.Text).ToArray();
         if (!_root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Auto-Tune Network") ||
-            labels.Contains("Optional administrator helper") != advancedNetwork ||
+            !labels.Contains("Automatic endpoint intelligence") ||
+            labels.Contains("Optional administrator helper") != (NetworkSession.Trial!=null) ||
+            _root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Enable automatic endpoint discovery") != (!advancedNetwork && NetworkSession.Trial!=null) ||
             _root.Children.OfType<Button>().Any(b => b.Content?.ToString()=="Enable for this session") != advancedNetwork ||
             !labels.Contains("Network health") || labels.Contains("Optimization") != advancedNetwork ||
             labels.Contains("Dual-WAN comparison") != advancedNetwork ||

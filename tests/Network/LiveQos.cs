@@ -11,7 +11,13 @@ internal static class LiveQos
         string id = Guid.NewGuid().ToString("N");
         string folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "SpectraDockTest-" + id)).FullName;
         var trial = new NexusDock.NetworkIntelligence.PolicyTrial(folder);
-        if (!trial.TryStart("SpectraDockValidation" + id + ".exe")) throw new Exception("Probe rejected");
+        if (!trial.TryStart("SpectraDockValidation" + id + ".exe"))
+        {
+            if(trial.Busy || trial.RecoveryPending || !trial.Permission.Contains("helper")) throw new Exception("Unexpected refusal");
+            Console.WriteLine("PASS no policy or journal without authorized helper");
+            Directory.Delete(folder);
+            return;
+        }
         bool verified = false;
         using var timeout = new CancellationTokenSource(90000);
         try

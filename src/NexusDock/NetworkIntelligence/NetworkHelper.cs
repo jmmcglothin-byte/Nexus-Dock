@@ -23,6 +23,9 @@ internal sealed class NetworkHelper : IDisposable
     public readonly int Pid;
     public readonly string App;
     public bool Connected => pipe.IsConnected;
+    public bool Elevated { get; private set; }
+    public bool Tracing { get; private set; }
+    public bool SessionCounters { get; private set; }
 
     NetworkHelper(NamedPipeServerStream server, int pid, string app)
     {
@@ -33,7 +36,7 @@ internal sealed class NetworkHelper : IDisposable
         output = new StreamWriter(pipe) { AutoFlush = true };
     }
 
-    public static async Task<NetworkHelper> Launch(int pid, string app, bool trace, bool elevate = true, bool cleanupOnly = false)
+    public static async Task<NetworkHelper> Launch(int pid, string app, bool trace, bool elevate = true, bool cleanupOnly = false, bool sessionCounters = false)
     {
         if (!PolicyTrial.SafeName(app)) throw new ArgumentException("Select a running executable.");
         using var target = Process.GetProcessById(pid);
@@ -60,6 +63,9 @@ internal sealed class NetworkHelper : IDisposable
             string hello = await result.Request("Hello").ConfigureAwait(false);
             if (hello != (elevate ? "Elevated " : "Standard ") + app)
                 throw new IOException("Helper permissions or process name did not match.");
+            result.Elevated=elevate;
+            result.SessionCounters=sessionCounters;
+            result.Tracing=trace && !cleanupOnly;
             return result;
         }
         catch { server.Dispose(); throw; }
@@ -121,7 +127,7 @@ internal sealed class NetworkHelper : IDisposable
                     while (!read.Wait(250))
                         if (target.HasExited || owner.HasExited) return 0;
                     string cmd = read.Result;
-                    if (cmd == null || cmd.Length > 64 || target.HasExited) break;
+                    if (cmd == null || cmd.Length > 160 || target.HasExited) break;
                     if (args[4]=="cleanup" && cmd is not ("Hello" or "State") &&
                         !cmd.StartsWith("Recover ",StringComparison.Ordinal)) return 5;
                     string reply;
@@ -139,11 +145,13 @@ internal sealed class NetworkHelper : IDisposable
                     else if (cmd == "Stop") { trial?.Stop(); reply = State(); }
                     else
                     {
-                        var fields = cmd.Split(' ');
-                        if (fields.Length != 2 || fields[0] is not ("TCP" or "UDP" or "Recover") ||
-                            !Guid.TryParseExact(fields[1], "N", out var id) || job is { IsCompleted:false }) return 5;
+                        var fields = cmd.Split(' ',4);
+                        if (!elevated || fields.Length is not (2 or 4) || fields[0] is not ("TCP" or "UDP" or "Recover") ||
+                            !Guid.TryParseExact(fields[1], "N", out var id) || id==Guid.Empty || job is { IsCompleted:false }) return 5;
+                        if(fields.Length==4 && (fields[0]!="Recover" || fields[2] is not ("UDP" or "TCP") ||
+                            !PolicyTrial.SafeName(fields[3]))) return 5;
                         trial = new PolicyTrial(Environment.SystemDirectory);
-                        job = trial.ExecuteLocal(id, app, fields[0]);
+                        job = trial.ExecuteLocal(id, fields.Length==4 ? fields[3] : app, fields[0], fields.Length==4 ? fields[2] : null);
                         reply = State();
                     }
                     output.WriteLine(reply.Replace('\r',' ').Replace('\n',' '));

@@ -28,10 +28,10 @@ internal static partial class NetworkSession
     static Action<string> notify;
     public static void Approve(string key) => engine?.Approve(key);
 
-    public static async Task Elevate(Activity selected)
+    public static async Task Elevate(Activity selected,bool standard)
     {
         var snapshot = engine;
-        var helper = await Task.Run(() => NetworkHelper.Launch(selected.Pid, selected.App, Current.TraceUdp));
+        var helper = await Task.Run(() => NetworkHelper.Launch(selected.Pid, selected.App, standard || Current.TraceUdp,sessionCounters:standard));
         try
         {
             if (snapshot != engine || Latest.Dashboard?.Traffic.Pid != selected.Pid)
@@ -120,7 +120,7 @@ internal static partial class NetworkSession
     {
         string Ms(double? v) => v.HasValue ? $"{v:0.#} ms" : "--";
         return sample == null ? "No measurements yet" :
-            $"RTT  {Ms(sample.MeanRttMs)}     Jitter  {Ms(sample.MeanRttVariationMs)}     Loss  {sample.ProbeLossPercent:0}%";
+            $"RTT  {Ms(sample.MeanRttMs)}     Jitter  {Ms(sample.MeanRttVariationMs)}     ICMP loss  {sample.ProbeLossPercent:0}%";
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -315,6 +315,8 @@ public partial class SettingsWindow
         var scale = Hint("");
         Hint("ICMP only. Start at 100. Deduct RTT / 5 (max 40), jitter in ms (max 20, unknown 20), and twice loss % (max 40). No replies scores zero. These are not game-server metrics.");
         var advice = Hint("");
+        Section("Automatic endpoint intelligence");
+        var discovery=Hint("");
         var traffic = Hint("");
         Section("Adapter recommendations");
         var recommendations = Hint("");
@@ -354,18 +356,54 @@ public partial class SettingsWindow
             chart.Visibility = points?.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
             if (points?.Length > 1)
                 chart.Points = new PointCollection(points.Select((y, i) => new Point(i * 10, -y)));
-            scale.Text = $"ICMP to {NetworkSession.Current.Target}   " + (points?.Length > 1 ?
+            scale.Text = $"General ICMP to {NetworkSession.Current.Target}   " + (points?.Length > 1 ?
                 $"RTT trend   {points.Min():0.#} to {points.Max():0.#} ms" : "");
             advice.Text = report.Advice;
             traffic.Text = a == null ? "" : $"Application TCP RTT   {SessionResult.Ms(a.Rtt)}   {a.Details}\n" +
                 (a.Competition != "" ? "Possible competing traffic   " + a.Competition :
                     a.Datagram?.Background.Kind is TrafficLoad.Upload or TrafficLoad.Download or TrafficLoad.Both ?
                     "Concurrent transfers detected. Link saturation unknown." : "No measured contention signal");
+            discovery.Text=(a?.Discovery??"Start monitoring and choose an application.")+"\n"+NetworkSession.Trial?.Permission;
             events.Text = panel?.Events ?? "Waiting for measurements";
             reportText.Text = panel?.LastReport ?? NetworkSession.LastReport ?? "Sessions end when the selected app changes or its sockets close.";
             if (audit != null) audit.Text = "Windows configuration audit\n" + panel?.Audit;
         };
         _refreshNetwork();
+        var result = Hint("");
+        if(NetworkSession.Trial!=null)
+        {
+            Section("Optional administrator helper");
+            Hint(!advancedNetwork ? "Enable per-process UDP and TCP discovery, temporary TCP RTT counters and gameplay ICMP for this session. Windows will ask once. Priority trials still require authorization. Disconnect to stop tracing." : "Choose a priority app above. Windows will ask once. The helper can trace that process if endpoint tracing is enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
+            var access = Ui.Button(advancedNetwork ? "Enable for this session" : "Enable automatic endpoint discovery");
+            var disconnect = Ui.Button("Disconnect and roll back");
+            _root.Children.Add(access);
+            _root.Children.Add(disconnect);
+            var helperState = Hint("");
+            bool launching = false;
+            _refreshNetwork += () =>
+            {
+                var helper = NetworkSession.Trial.Helper;
+                var selected = NetworkSession.Latest.Dashboard?.Traffic;
+                bool connected = helper?.Connected == true;
+                access.IsEnabled = !launching && !connected && !NetworkSession.Trial.Busy &&
+                    selected?.Pid > 0 && PolicyTrial.SafeName(selected.App);
+                disconnect.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+                helperState.Text = connected ? $"Connected to {helper.App} (PID {helper.Pid})" :
+                    launching ? "Waiting for Windows approval" : $"Not elevated   {selected?.App}";
+            };
+            access.Click += async (_, _) =>
+            {
+                var selected = NetworkSession.Latest.Dashboard?.Traffic;
+                if (selected == null || launching) return;
+                launching = true;
+                _refreshNetwork();
+                try { await NetworkSession.Elevate(selected,!advancedNetwork); result.Text = "Session helper ready"; }
+                catch (Exception ex) { result.Text = "Helper unavailable. " + ex.Message; }
+                finally { launching = false; _refreshNetwork?.Invoke(); }
+            };
+            disconnect.Click += (_, _) => NetworkSession.Disconnect();
+            _refreshNetwork();
+        }
         if (!advancedNetwork) return;
         if (networkOnly) SniPreferences();
         Section("Optimization");
@@ -388,8 +426,8 @@ public partial class SettingsWindow
             (draft.Application.Length == 0 ? "" : " Auto filter: " + draft.Application));
         Toggle("Learn local baselines", draft.Learn, v => draft = draft with { Learn = v },
             "Saves executable names and target latency summaries on this PC.");
-        Toggle("Analyze app UDP events", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
-            "Uses Windows event tracing when permitted. Counts datagrams and shows the latest peer in memory. No packet contents or saved peers.");
+        Toggle("Trace UDP and TCP endpoints", draft.TraceUdp, v => draft = draft with { TraceUdp = v },
+            "Uses Windows event tracing when permitted. Ranks active UDP peers and measures ICMP separately. No payloads or saved peers.");
         Toggle("Allow autonomous UDP priority", draft.AutoUdp, v => draft = draft with { AutoUdp = v },
             "Requires Autonomous mode and app UDP events. Tests DSCP 34 after three stable, elevated intervals. Renewal requires a consistent drop of at least 10% (15% during transfers) and the baseline range. During transfers, trials require a recent light-traffic reference and three steady ICMP intervals above it by at least 10 ms, 25% and three median absolute deviations. Shifting transfers end the comparison. Learning pauses retries after three similar unsuccessful trials within 24 hours. Server pacing can affect this metric. It does not measure game latency or loss.");
         Toggle("Network overlay", draft.Overlay, v => draft = draft with { Overlay = v },
@@ -401,7 +439,6 @@ public partial class SettingsWindow
         }
         var apply = Ui.Button("Apply monitoring settings");
         _root.Children.Add(apply);
-        var result = Hint("");
         apply.Click += (_, _) =>
         {
             if (draft.OptimizationMode == Optimization.Autonomous)
@@ -417,37 +454,6 @@ public partial class SettingsWindow
             Save(draft);
         };
         if (!advancedNetwork || NetworkSession.Trial == null) return;
-        Section("Optional administrator helper");
-        Hint("Choose a priority app above. Windows will ask once. The helper can trace that process if UDP events are enabled and run authorized 60-second priority trials for its executable name. Applying settings closes it.");
-        var access = Ui.Button("Enable for this session");
-        var disconnect = Ui.Button("Disconnect and roll back");
-        _root.Children.Add(access);
-        _root.Children.Add(disconnect);
-        var helperState = Hint("");
-        bool launching = false;
-        _refreshNetwork += () =>
-        {
-            var helper = NetworkSession.Trial.Helper;
-            var selected = NetworkSession.Latest.Dashboard?.Traffic;
-            bool connected = helper?.Connected == true;
-            access.IsEnabled = !launching && !connected && !NetworkSession.Trial.Busy &&
-                selected?.Pid > 0 && PolicyTrial.SafeName(selected.App);
-            disconnect.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
-            helperState.Text = connected ? $"Connected to {helper.App} (PID {helper.Pid})" :
-                launching ? "Waiting for Windows approval" : $"Not elevated   {selected?.App}";
-        };
-        access.Click += async (_, _) =>
-        {
-            var selected = NetworkSession.Latest.Dashboard?.Traffic;
-            if (selected == null || launching) return;
-            launching = true;
-            _refreshNetwork();
-            try { await NetworkSession.Elevate(selected); result.Text = "Session helper ready"; }
-            catch (Exception ex) { result.Text = "Helper unavailable. " + ex.Message; }
-            finally { launching = false; _refreshNetwork?.Invoke(); }
-        };
-        disconnect.Click += (_, _) => NetworkSession.Disconnect();
-        _refreshNetwork();
         Section("Temporary application priority");
         Hint("Uses the selected priority app. Marks outbound packets with DSCP 34 for up to 60 seconds. Requires Windows QoS permissions. Routers may ignore markings. No restart for TCP or UDP. Manual trials expire automatically and do not establish improvement. Applying settings ends the trial.");
         string protocol = "UDP";
@@ -465,6 +471,7 @@ public partial class SettingsWindow
         {
             var app = NetworkSession.Current.Application;
             var report = NetworkSession.Latest;
+            if (!trial.ReadyFor(app,report.Dashboard?.Traffic.Pid??0)) { result.Text=trial.Permission; return; }
             if (!app.Equals(report.App, StringComparison.OrdinalIgnoreCase) ||
                 !PolicyTrial.Eligible(app, protocol, report.Sample))
             {

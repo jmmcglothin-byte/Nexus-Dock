@@ -56,6 +56,23 @@ internal record AdapterReview(string Link, string Details, Advice[] Items, strin
         string summary = settings.Length==0 ? "Driver properties unavailable. No adjustments proposed." :
             result.Count==0 ? "No beneficial adapter change identified from the available evidence." :
             string.Join("\n",result.Select(x=>x.ToString()));
+        if(result.Count==0)
+        {
+            string Explain(string key,string label,string desired)
+            {
+                var p=settings.FirstOrDefault(x=>x.Key==key);
+                string reason=string.IsNullOrWhiteSpace(p?.Value) ? "excluded, driver value unavailable" :
+                    p.Value==desired ? "already at review target" :
+                    p.Choices?.Contains(desired)!=true ? "excluded, driver does not advertise "+desired :
+                    "retain pending controlled "+(key=="*RSS"?"concurrent TCP throughput":"latency and CPU")+" testing";
+                return label+" · "+(p?.Value??"unknown")+" · "+reason;
+            }
+            summary+="\n"+Explain("*RSS","Receive scaling","Enabled")+"\n"+
+                Explain("*InterruptModeration","Interrupt moderation","Disabled")+"\n"+
+                (samples<3 && udpSamples<3 ? "Insufficient repeated elevated TCP RTT or UDP variation evidence." :
+                 "No supported change met all review conditions.")+
+                " Other driver properties are inventory only. No validated tuning rule.";
+        }
         return new(link.Name,detail,result.ToArray(),summary);
     }
 }

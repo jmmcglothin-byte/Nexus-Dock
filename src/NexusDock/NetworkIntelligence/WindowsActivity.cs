@@ -16,7 +16,7 @@ internal record Flow(int Pid, string Local, string Remote, uint Count = 0, uint 
     public string Key => $"{Pid}/{Local}/{Remote}";
 }
 internal record Activity(string App, int Pid, string Profile, string Details, string Competition,
-    string FlowKey = "", double? Rtt = null, int Tcp = 0, int Udp = 0, UdpWindow Datagram = null);
+    string FlowKey = "", double? Rtt = null, int Tcp = 0, int Udp = 0, UdpWindow Datagram = null, string Discovery = "");
 internal record RunningApplication(string Name, int Processes, int Tcp, int Udp)
 {
     public override string ToString() => Name + (Processes > 1 ? $"  ({Processes})" : "") +
@@ -186,7 +186,7 @@ internal sealed class WindowsActivity
     int selected;
     string selectedFlow;
     long last;
-    public Activity Capture(string filter, string foreground, Flow[] snapshot = null)
+    public Activity Capture(string filter, string foreground, Flow[] snapshot = null, int selectedPid = 0, bool preview = false)
     {
         var flows = Read(true, false).Concat(Read(true, true)).Concat(Read(false, false)).Concat(Read(false, true))
             .Where(f => f.Pid > 4 && f.Pid != Environment.ProcessId).ToArray();
@@ -207,14 +207,16 @@ internal sealed class WindowsActivity
             }
             catch (Exception) { } // Exited or protected.
         }
-        return Select(flows, apps, filter, foreground, Environment.TickCount64);
+        if(selectedPid>0) flows=flows.Where(f=>f.Pid==selectedPid || !apps.TryGetValue(f.Pid,out var name) ||
+            !name.Equals(filter,StringComparison.OrdinalIgnoreCase)).ToArray();
+        return (preview ? new WindowsActivity { selected=selected } : this).Select(flows, apps, filter, foreground, Environment.TickCount64);
     }
 
     internal Activity Select(Flow[] flows, Dictionary<int,string> apps, string filter, string foreground, long now)
     {
         bool Known(Flow f) => apps.ContainsKey(f.Pid);
         double? Rtt(Flow f) => previous.TryGetValue(f.Key, out var old) && old.Count > 0 &&
-            f.Count > old.Count && f.Sum >= old.Sum ? (double)(f.Sum - old.Sum) / (f.Count - old.Count) : null;
+            f.Count is < uint.MaxValue && f.Sum is < uint.MaxValue && f.Count > old.Count && f.Sum >= old.Sum ? (double)(f.Sum - old.Sum) / (f.Count - old.Count) : null;
         long Delta(Flow f) => previous.TryGetValue(f.Key, out var old) && f.Bytes > old.Bytes ?
             f.Bytes.Value - old.Bytes.Value : 0;
         var candidates = flows.Where(Known).GroupBy(f => f.Pid)
@@ -227,10 +229,10 @@ internal sealed class WindowsActivity
             .ThenByDescending(f => f.Key == selectedFlow).ThenByDescending(Delta).FirstOrDefault();
         selectedFlow = best?.Key;
         var other = flows.Where(f => Known(f) && f.Pid != selected && f.Tcp).GroupBy(f => f.Pid)
-            .Select(g => (Name: apps[g.Key], Rate: g.Sum(Delta) / Math.Max(1d, now - last),
-                New: g.Count(f => !previous.ContainsKey(f.Key)))).OrderByDescending(x => x.Rate).ThenByDescending(x => x.New).FirstOrDefault();
+            .Select(g => (Name: apps[g.Key], Rate: g.Sum(Delta) / Math.Max(1d, now - last)))
+            .OrderByDescending(x => x.Rate).FirstOrDefault();
         string competition = last == 0 ? "" : other.Rate >= 125 ? $"{other.Name}  {other.Rate:0} kB/s TCP" :
-            other.New >= 3 ? $"{other.Name} opened {other.New} TCP connections (volume unknown)" : "";
+            "";
         int tcp = group?.Count(f => f.Tcp) ?? 0, udp = (group?.Count() ?? 0) - tcp;
         var result = new Activity(group == null ? "" : apps[selected], selected,
             tcp > 0 ? (udp > 0 ? "Mixed TCP / UDP" : "Connected TCP") : udp > 0 ? "UDP binding" : "Waiting for sockets",
@@ -293,6 +295,7 @@ internal sealed class WindowsActivity
         catch (Exception ex) { return "TCP settings unavailable. " + ex.Message; }
     }
 
+    internal static string TimeoutText(long value) => value is >0 and <uint.MaxValue ? $"{value} ms" : "unavailable";
     public static string Audit()
     {
         var ip = IPGlobalProperties.GetIPGlobalProperties().GetTcpIPv4Statistics();
@@ -305,7 +308,7 @@ internal sealed class WindowsActivity
                 (p.GatewayAddresses.Count == 0 ? "No gateway" : "Gateway set") +
                 (p.DnsAddresses.Count == 0 ? "   No DNS servers" : $"   DNS servers {p.DnsAddresses.Count}");
         });
-        return $"IPv4 TCP since boot   {ip.SegmentsResent} retransmitted   RTO {ip.MinimumTransmissionTimeout}-{ip.MaximumTransmissionTimeout} ms\n" +
+        return $"IPv4 TCP since boot   {ip.SegmentsResent} retransmitted   RTO minimum {TimeoutText(ip.MinimumTransmissionTimeout)}, maximum {TimeoutText(ip.MaximumTransmissionTimeout)}\n" +
             string.Join("\n", links);
     }
 }

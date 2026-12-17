@@ -30,7 +30,7 @@ internal readonly record struct BackgroundRate(double Up, double Down)
 
 // Count metadata for one selected PID. No payload collection, packet injection or endpoint persistence.
 internal record UdpWindow(string Detail, string Flow = null, double Variation = 0, double Rate = 0, int Sent = 0, int Received = 0, BackgroundRate Background = default,
-    double? SendsPerReceive = null)
+    double? SendsPerReceive = null, Peer[] Peers = null, string TraceStatus = null, NetworkProbe.Sample Gateway = null)
 {
     // A game can change input cadence while its server keeps a constant tick rate.
     public bool SimilarMix(double? baseline) => baseline is double ratio
@@ -48,6 +48,7 @@ internal sealed class UdpActivity : IDisposable
     long bytes, lastTime, lastOut, lastIn;
     long backgroundOut, backgroundIn, since = Environment.TickCount64;
     string peer;
+    readonly EndpointDiscovery endpoints = new();
     readonly Dictionary<string, Timing> flows = new();
     sealed class Timing
     {
@@ -89,7 +90,7 @@ internal sealed class UdpActivity : IDisposable
                 if (e.EventDataLength is < 20 or > 128 || System.Threading.Volatile.Read(ref pid) <= 0) return;
                 e.EventData(buffer,0,0,8);
                 int owner = BinaryPrimitives.ReadInt32LittleEndian(buffer);
-                if (owner != pid || (int)e.ID < 42)
+                if (owner != pid)
                 {
                     Background((int)e.ID, owner, BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(4)));
                     return;
@@ -101,7 +102,7 @@ internal sealed class UdpActivity : IDisposable
             status = "UDP trace active";
             _ = Task.Factory.StartNew(() =>
             {
-                try { source.Process(); }
+                try { source.Process(); status = "UDP trace stopped"; }
                 catch (Exception ex) { status = "UDP trace stopped. " + ex.Message; }
                 finally { Dispose(); }
             }, TaskCreationOptions.LongRunning);
@@ -119,6 +120,7 @@ internal sealed class UdpActivity : IDisposable
         {
             if (next == pid) return;
             pid = next;
+            endpoints.Clear();
             Reset();
         }
     }
@@ -144,17 +146,20 @@ internal sealed class UdpActivity : IDisposable
 
     internal void Record(int id, ReadOnlySpan<byte> data, double time = 0, double age = 0)
     {
-        int size = id is 58 or 59 ? 16 : 4;
-        if (id is not (42 or 43 or 58 or 59) || data.Length < 12 + size * 2) return;
+        int size = id is 26 or 27 or 58 or 59 ? 16 : 4;
+        if (id is not (10 or 11 or 26 or 27 or 42 or 43 or 58 or 59) || data.Length < 12 + size * 2) return;
         int owner = BinaryPrimitives.ReadInt32LittleEndian(data);
-        bool outbound = id is 42 or 58;
+        bool outbound = id is 10 or 26 or 42 or 58;
         lock (gate)
         {
             if (pid <= 0 || owner != pid) return;
-            if (outbound) sent++; else received++;
-            bytes += BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+            uint volume = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
             var address = new IPAddress(data.Slice(8 + (outbound ? 0 : size), size));
             int port = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(8 + size * 2 + (outbound ? 0 : 2)));
+            if (age is >= -100 and <= 2500) endpoints.Record(id<42,address,port,outbound,volume,time);
+            if (id<42) return;
+            if (outbound) sent++; else received++;
+            bytes += volume;
             peer = new IPEndPoint(address, port).ToString();
             int local = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(8 + size * 2 + (outbound ? 2 : 0)));
             string key = local + "/" + peer;
@@ -179,10 +184,10 @@ internal sealed class UdpActivity : IDisposable
     {
         lock (gate)
         {
-            if (peer == null) { Reset(); return new(status); }
             double elapsed = Math.Max(1, Environment.TickCount64 - since);
             var load = new BackgroundRate(backgroundOut / elapsed, backgroundIn / elapsed);
-            var value = $"App UDP   {sent} sent   {received} received   {bytes} B   Latest peer {peer}";
+            var peers = endpoints.Drain(elapsed);
+            var value = peer==null ? status : $"App UDP   {sent} sent   {received} received   {bytes} B   Latest peer {peer}";
             var top = flows.OrderByDescending(x => x.Value.Receives).FirstOrDefault();
             var t = top.Value;
             UdpWindow result = new(value);
@@ -196,7 +201,7 @@ internal sealed class UdpActivity : IDisposable
             }
             int sentCount = sent, receivedCount = received;
             Reset();
-            return result with { Sent = sentCount, Received = receivedCount, Background = load,
+            return result with { Peers=peers, TraceStatus=status, Sent = sentCount, Received = receivedCount, Background = load,
                 Detail = result.Detail + $"\nOther processes TCP/UDP   {load.Up:0} kB/s up   {load.Down:0} kB/s down" };
         }
     }

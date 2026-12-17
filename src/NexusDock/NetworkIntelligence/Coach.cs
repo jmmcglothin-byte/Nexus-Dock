@@ -325,6 +325,11 @@ internal sealed class Coach
                 if (issues.Add(udpDecision.SimilarToQuiet ? "Similar UDP variation with and without background traffic" : decision)) Log(decision);
                 return;
             }
+            if (trial is PolicyTrial real && !real.ReadyFor(a.App,a.Pid))
+            {
+                decision=real.Permission;
+                return;
+            }
             lock (gate)
             {
                 if (disabled) return;
@@ -517,8 +522,8 @@ internal sealed class Coach
         {
             before.Clear();
             pending = Approval = null;
-            decision = trial?.Busy == true ? trial.Message : a.Tcp == 0 ?
-                a.Datagram?.Flow != null ? "UDP timing available. No automatic trial indicated." :
+            decision = trial?.Busy == true ? trial.Message : a.Datagram?.Flow!=null ?
+                "UDP timing available. "+(options.AutoUdp ? "Monitoring UDP trial conditions independently of TCP RTT." : "Automatic UDP priority is off.") : a.Tcp == 0 ?
                 "UDP binding only. No peer RTT available for validation." :
                 "No fresh Windows TCP RTT. Automatic changes withheld.";
             if (!warned) { Log(decision); warned = true; }
@@ -542,6 +547,12 @@ internal sealed class Coach
         decision = $"Recommend TCP DSCP 34 for {a.App}. " + (predicted.HasValue ?
             $"Local nearest-neighbor estimate {predicted:0.#}% reduction." : "Insufficient trial history for prediction.");
         if (options.OptimizationMode == Optimization.Silent) { suggested=true; return; }
+        if (trial is PolicyTrial real && !real.ReadyFor(a.App,a.Pid))
+        {
+            pending=Approval=null;
+            decision+=" "+real.Permission;
+            return;
+        }
         pending ??= Guid.NewGuid().ToString("N");
         bool approved = options.OptimizationMode == Optimization.Autonomous &&
             string.Equals(options.AuthorizedApp, a.App, StringComparison.OrdinalIgnoreCase);

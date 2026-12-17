@@ -5,7 +5,14 @@ function Find-Trial {
     Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object { $_.Name -eq $name }
 }
 function Undo-Trial {
-    if (Find-Trial) {
+    $candidate = Find-Trial
+    if ($candidate) {
+        $recover = $env:SD_PROTOCOL -eq 'Recover'
+        $protocol = if ($recover) { $env:SD_EXPECTED } else { $env:SD_PROTOCOL }
+        if ($protocol -notin 'TCP','UDP' -or $candidate.AppPathName -ne $env:SD_APP -or
+            [string]$candidate.IPProtocol -ne $protocol -or ($recover -and $candidate.DSCPValue -ne 34)) {
+            throw 'Policy ownership mismatch or incomplete legacy journal. Preserved for manual review.'
+        }
         Remove-NetQosPolicy -Name $name -PolicyStore ActiveStore -Confirm:$false
         if (Find-Trial) { throw 'Policy removal failed' }
     }
@@ -32,12 +39,14 @@ function Assert-Trial {
     if (!$policy -or $policy.DSCPValue -ne 34 -or $policy.AppPathName -ne $env:SD_APP -or
         [string]$policy.IPProtocol -ne $env:SD_PROTOCOL) { throw 'Policy did not match request' }
 }
+$createdByTrial = $false
 $owner = Get-Process -Id ([int]$env:SD_OWNER)
 $stop = [Threading.EventWaitHandle]::OpenExisting($name)
 $extend = [Threading.EventWaitHandle]::OpenExisting("$name-renew")
 try {
     if ($owner.HasExited -or $stop.WaitOne(0)) { return }
     New-NetQosPolicy -Name $name -PolicyStore ActiveStore -AppPathNameMatchCondition $env:SD_APP -IPProtocolMatchCondition $env:SD_PROTOCOL -DSCPAction 34 -Confirm:$false | Out-Null
+    $createdByTrial = $true
     Assert-Trial
     Write-Output 'Verified'
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -53,7 +62,7 @@ try {
         }
     }
 } finally {
-    Undo-Trial
+    if ($createdByTrial) { Undo-Trial }
     $stop.Dispose()
     $extend.Dispose()
 }

@@ -122,8 +122,19 @@ internal static class IconSmoke
         Pump(620);
         Assert(icon.NodeOpacity(0)>icon.NodeOpacity(4),$"sequential pulse {icon.Phase} {icon.NodeOpacity(0)}/{icon.NodeOpacity(4)}");
         host.Hide();
-        Pump(350);
+        // Pause is asynchronous. Start the drift measurement only after WPF acknowledges it.
+        for(int i=0;i<40 && !icon.Paused;i++) Pump(50);
+        Assert(icon.Paused,"pause not acknowledged");
+        // Hiding the only HWND throttles composition. Wait for a stable clock
+        // across two samples, then verify it stays frozen for a further 600 ms.
         double frozen=icon.Phase;
+        for(int i=0;i<6;i++)
+        {
+            Pump(300);
+            double current=icon.Phase;
+            if(Math.Abs(current-frozen)<1) break;
+            frozen=current;
+        }
         var opacity=icon.NodeOpacity(1);
         Pump(600);
         // Pausing is dispatched at a composition tick. Bound drift to a single 24 Hz frame.

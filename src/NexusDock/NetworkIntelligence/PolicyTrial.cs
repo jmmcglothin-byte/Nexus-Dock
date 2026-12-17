@@ -42,6 +42,11 @@ internal sealed class PolicyTrial : ITrial
     public string Message => Status;
     long retryAfter;
     public volatile NetworkHelper Helper;
+    public string Permission => RecoveryPending ? "QoS recovery pending. Verify the journaled policy before new trials." :
+        Helper is {Elevated:true,Connected:true} h ? $"QoS authorized helper · {h.App} PID {h.Pid}" :
+        "QoS paused. Enable the administrator helper for this session.";
+    public bool ReadyFor(string app,int pid=0) => !RecoveryPending && Helper is {Elevated:true,Connected:true} h &&
+        (pid==0 || pid==h.Pid) && h.App.Equals(app,StringComparison.OrdinalIgnoreCase);
     public void Attach(NetworkHelper helper)
     {
         if (Busy) throw new InvalidOperationException("Wait for the current trial to finish.");
@@ -62,7 +67,7 @@ internal sealed class PolicyTrial : ITrial
         sample.Timestamp <= DateTimeOffset.UtcNow && DateTimeOffset.UtcNow - sample.Timestamp < TimeSpan.FromSeconds(30);
 
     public void Stop() => cancel = true;
-    public void Recover() { if (File.Exists(journal)) Start("", "Recover"); }
+    public void Recover() { if (RecoveryPending) Start("", "Recover"); }
     public async Task RetryCleanupAsync()
     {
         if (!RecoveryPending || Interlocked.Exchange(ref busy,1)!=0) return;
@@ -86,11 +91,16 @@ internal sealed class PolicyTrial : ITrial
     {
         if (!Eligible(app, protocol, sample))
             throw new ArgumentException("Select a simple .exe name and wait for five successful replies.");
-        Start(app, protocol);
+        if(!TryStart(app,protocol)) throw new InvalidOperationException(Permission+" "+Status);
     }
 
     bool Start(string app, string protocol)
     {
+        if (protocol=="Recover" ? Helper is not {Elevated:true,Connected:true} : !ReadyFor(app))
+        {
+            if(!Busy) Status=Permission;
+            return false;
+        }
         if (Interlocked.Exchange(ref busy, 1) != 0) return false;
         cancel = false;
         Interlocked.Exchange(ref renewal, 0);
@@ -102,8 +112,10 @@ internal sealed class PolicyTrial : ITrial
                 bool recovered = File.Exists(journal);
                 if (recovered)
                 {
-                    var reason = await Execute(ReadId(File.ReadAllText(journal)), "", "Recover");
+                    var id=ReadId(File.ReadAllText(journal));
+                    var reason = await Execute(id, "", "Recover");
                     if (reason != null) throw new IOException(reason);
+                    if(ReadId(File.ReadAllText(journal))!=id) throw new IOException("Journal changed.");
                     File.Delete(journal);
                 }
                 if (protocol != "Recover" && !cancel)
@@ -113,6 +125,7 @@ internal sealed class PolicyTrial : ITrial
                         new Recovery(id, app, protocol, DateTimeOffset.UtcNow)));
                     File.Move(journal + ".tmp", journal);
                     var reason = await Execute(id, app, protocol);
+                    if(ReadId(File.ReadAllText(journal))!=id) throw new IOException("Journal changed.");
                     File.Delete(journal);
                     if (reason != null)
                     {
@@ -136,10 +149,21 @@ internal sealed class PolicyTrial : ITrial
     async Task<string> Execute(Guid id, string app, string protocol, NetworkHelper cleanup = null)
     {
         var helper = cleanup ?? Helper;
-        if (helper == null) return await ExecuteLocal(id, app, protocol);
+        if (helper is not {Elevated:true,Connected:true}) throw new IOException("Administrator helper disconnected.");
         if (protocol != "Recover" && !helper.App.Equals(app, StringComparison.OrdinalIgnoreCase))
             return "Skipped application outside helper scope";
-        string state = await helper.Request(protocol + " " + id.ToString("N"));
+        string command=protocol+" "+id.ToString("N");
+        if(protocol=="Recover")
+        {
+            string record=File.ReadAllText(journal);
+            if(ReadId(record)!=id) throw new IOException("Recovery record changed.");
+            if(!Guid.TryParseExact(record.Trim(),"N",out _))
+            {
+                var expected=JsonSerializer.Deserialize<Recovery>(record);
+                command+=" "+expected.Protocol+" "+expected.App;
+            }
+        }
+        string state = await helper.Request(command);
         while (state is "Waiting" or "Verified")
         {
             verified = state == "Verified";
@@ -154,7 +178,7 @@ internal sealed class PolicyTrial : ITrial
         throw new IOException(state);
     }
 
-    internal async Task<string> ExecuteLocal(Guid id, string app, string protocol)
+    internal async Task<string> ExecuteLocal(Guid id, string app, string protocol, string expectedProtocol=null)
     {
         using var script = new StreamReader(typeof(PolicyTrial).Assembly.GetManifestResourceStream("NetworkTrial"));
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
@@ -171,6 +195,7 @@ internal sealed class PolicyTrial : ITrial
         info.Environment["SD_OWNER"] = Environment.ProcessId.ToString();
         info.Environment["SD_APP"] = app;
         info.Environment["SD_PROTOCOL"] = protocol;
+        info.Environment["SD_EXPECTED"] = expectedProtocol??"";
         using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, "SpectraDockTrial-" + id.ToString("N"));
         using var extend = new EventWaitHandle(false, EventResetMode.AutoReset, "SpectraDockTrial-" + id.ToString("N") + "-renew");
         using var process = Process.Start(info);

@@ -1,9 +1,11 @@
 using NexusDock.NetworkIntelligence;
 
 if (args.FirstOrDefault() == "--network-helper") { Environment.ExitCode = NetworkHelper.Serve(args); return; }
+if(args.SequenceEqual(new[]{"--local-echo"})) { await EndpointTest.Echo(); return; }
+if(args.SequenceEqual(new[]{"--endpoint-test","--elevate"})) { await EndpointTest.Run(); return; }
 if (args.FirstOrDefault()=="--wan-practice" && args.Contains("--elevate"))
 {
-    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"),args.Contains("--sustained-download"),args.Contains("--external-load"));
+    Environment.ExitCode=await WanPractice.Run(args.Contains("--allow-priority"),args.Contains("--capped-download"),args.Contains("--sustained-download"),args.Contains("--external-load"),args.Contains("--alternate-reference"));
     return;
 }
 if (args.SequenceEqual(new[]{"--udp-withdrawal"})) { await QueueComparison.Run(true); return; }
@@ -551,6 +553,45 @@ foreach(bool afterRemoval in new[]{false,true})
         "game input cadence invalidates loaded trial or withdrawal");
 }
 Check(matchedGame.Datagram.SimilarMix(2.2) && !matchedGame.Datagram.SimilarMix(null),"matched game send/receive mix");
+var endpointBook=new EndpointDiscovery();
+for(int n=0;n<3;n++)
+{
+    string ip=n==2?"192.0.2.8":"192.0.2.7";
+    for(int i=0;i<100;i++)
+    {
+        endpointBook.Record(false,System.Net.IPAddress.Parse(ip),7777,i%2==0,80,i*30);
+        endpointBook.Record(true,System.Net.IPAddress.Parse(ip),443,false,1500,i*30);
+        endpointBook.Record(false,System.Net.IPAddress.Parse(ip),53,i%2==0,60,i*30);
+    }
+    var observed=endpointBook.Drain(3000);
+    var chosen=EndpointDiscovery.Select(observed);
+    Check(observed.Length==3 && (n==1 ? chosen?.Port==7777 && chosen.Bytes==8000 : chosen==null),
+        "PID window ranking, DNS exclusion and transition "+n);
+    if(n==1)
+    {
+        var failed=Probe(10) with {Target=ip,Received=0,MeanRttMs=null};
+        string line=EndpointProbes.Describe(chosen,failed,"general",null,null);
+        Check(line.Contains("192.0.2.7:7777") && line.Contains("unavailable") && line.Contains("general"),
+            "blocked ICMP retains gameplay and independent general probe");
+    }
+}
+Check(WindowsActivity.TimeoutText(uint.MaxValue)=="unavailable","RTO sentinel");
+Check(detector.Select(Enumerable.Range(0,5).Select(i=>new Flow(11,"new"+i,"web")).Append(flows[0]).ToArray(),
+    names,"play.exe","",6000).Competition=="","connection count is not measured traffic");
+Check(AdapterReview.Evaluate(inventory,app,80,1).Summary.Contains("Insufficient"),"adapter rationale");
+var denied=new PolicyTrial(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")));
+Check(!denied.TryStart("test.exe","UDP") && !denied.Busy && !denied.RecoveryPending,"no unauthorized local QoS fallback");
+foreach(bool localDelay in new[]{false,true})
+{
+    var paths=new PathComparison();
+    for(int i=0;i<6;i++)
+    {
+        var sample=Probe(i<3?20:50);
+        var gateway=sample with {Target="gateway",MeanRttMs=i>=3 && localDelay?28:2};
+        paths.Observe((i<3?quietWindow:pressureStream.Datagram) with {Gateway=gateway},sample,i*4000,true);
+    }
+    Check(paths.StablePressure!=localDelay && paths.LocalDelay==localDelay,"separate gateway elevation from possible WAN delay "+localDelay);
+}
 class FakeTrial : ITrial
 {
     public int Renewals;

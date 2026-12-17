@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Net;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -76,6 +77,8 @@ internal sealed class MonitorEngine : IDisposable
             var nextAudit = DateTime.MinValue;
             var nextDriverAudit = DateTime.UtcNow.AddMinutes(10);
             var topology = "";
+            Peer selectedServer = null;
+            int serverPid = 0;
             try
             {
                 if (options.Learn) coach.LoadHistory(sessions);
@@ -103,12 +106,13 @@ internal sealed class MonitorEngine : IDisposable
                             PolicyTrial.SafeName(options.AuthorizedApp) ? options.AuthorizedApp : null;
                         var helper = (policy as PolicyTrial)?.Helper;
                         Flow[] snapshot = null;
-                        string telemetry = options.CollectTcp ? "Enable the session helper for TCP path counters." : "";
+                        bool collectTcp=options.CollectTcp || helper?.SessionCounters==true;
+                        string telemetry = collectTcp ? "Enable the session helper for TCP path counters." : "";
                         if (helper?.Connected == true)
                         {
                             try
                             {
-                                if (options.CollectTcp)
+                                if (collectTcp)
                                 {
                                     telemetry = await helper.Request("Path");
                                     snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
@@ -118,22 +122,29 @@ internal sealed class MonitorEngine : IDisposable
                             catch (Exception) { helper = null; }
                         }
                         else helper = null;
-                        Activity Capture() => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground(),snapshot) :
+                        Activity Capture(bool preview=false) => detector == null ? monitor.Capture(helper?.App ?? options.Application, preferred ?? Foreground(),snapshot,helper?.Pid??0,preview) :
                             new Activity(detector(), 1, "Test", "", "");
-                        var a = Capture();
+                        var a = Capture(true);
                         udp.Select(a.Pid);
                         NetworkProbe.Sample sample = null;
                         string failure = null;
+                        string gateway = null;
+                        NetworkProbe.Sample game=null, local=null;
                         if (options.Active(a.App))
                         {
+                            gateway = detector==null ? EndpointProbes.Gateway() : null;
+                            var gatewayProbe=EndpointProbes.Measure(gateway,token);
+                            var gameProbe=EndpointProbes.Measure(serverPid==a.Pid ? selectedServer?.Address : null,token);
                             try { sample = await NetworkProbe.MeasureAsync(options.Target, 5, token); }
                             catch (System.Net.NetworkInformation.PingException ex)
                             {
                                 failure = "ICMP unavailable. " + ex.GetBaseException().Message;
                             }
+                            game=await gameProbe;
+                            local=await gatewayProbe;
                             if (detector == null)
                             {
-                                if (options.CollectTcp && helper != null)
+                                if (collectTcp && helper != null)
                                 {
                                     telemetry = await helper.Request("Path");
                                     snapshot = System.Text.Json.JsonSerializer.Deserialize<Flow[]>(await helper.Request("Samples"));
@@ -146,12 +157,25 @@ internal sealed class MonitorEngine : IDisposable
                         token.ThrowIfCancellationRequested();
                         udp.Select(a.Pid);
                         var window = udp.ReadWindow();
-                        if (options.TraceUdp && helper?.Pid == a.Pid && helper.Connected)
+                        if (helper?.Tracing==true && helper.Pid == a.Pid && helper.Connected)
                         {
                             try { window = System.Text.Json.JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing")); }
                             catch (Exception) { window = new("Elevated UDP helper disconnected"); }
                         }
-                        a = a with { Datagram = window, Details = a.Details + "\n" + udp.Summary(window.Detail) +
+                        var next = options.Active(a.App) ? EndpointDiscovery.Select(window.Peers) : null;
+                        if (next?.Remote!=selectedServer?.Remote || serverPid!=a.Pid) game=null;
+                        selectedServer=next;
+                        serverPid=a.Pid;
+                        string session=helper==null ? "No session helper" : "Administrator helper connected";
+                        string trace=window.TraceStatus ?? window.Detail;
+                        if(trace=="Per-app UDP tracing off") trace="off · enable endpoint discovery for this session";
+                        if(trace=="UDP trace active") trace="active · UDP and TCP telemetry permitted";
+                        string peers=window.Peers?.Length>0 ? string.Join("\n",window.Peers.Select(p=>p.ToString())) : "No remote ETW events in this window.";
+                        string discovery=$"{a.App}   PID {a.Pid}   {session}\nEndpoint discovery · ETW   {trace}\n"+
+                            EndpointProbes.Describe(next,game,options.Target,gateway,local)+"\n"+peers;
+                        if (a.Rtt==null) telemetry+="\nTCP RTT unavailable. "+(a.Tcp==0 ? "No established TCP flow." :
+                            !collectTcp ? "TCP counters disabled." : "Waiting for a fresh same-flow RTT counter delta.");
+                        a = a with { Discovery=discovery, Datagram = window with { Gateway=local }, Details = a.Details + "\n" + udp.Summary(window.Detail) +
                             (telemetry == "" ? "" : "\n" + telemetry) };
                         string advice = sample == null ? "" : advisor.Evaluate(a.App, sample, options.Learn);
                         var dashboard = coach.Update(a, sample, audit + "\n" +

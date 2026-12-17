@@ -17,6 +17,9 @@ internal sealed record TransferSummary(int Light, int Loaded, int Delayed, doubl
 internal sealed class PathComparison
 {
     readonly Queue<(long Time,double Rtt)> quiet = new();
+    readonly Queue<(long Time,double Rtt)> gatewayQuiet = new();
+    string gateway;
+    public bool LocalDelay { get; private set; }
     readonly Queue<double> pressure = new();
     public double? LoadedMedian { get; private set; }
     public double DelayThreshold { get; private set; }
@@ -39,13 +42,20 @@ internal sealed class PathComparison
 
     public void Observe(UdpWindow w, NetworkProbe.Sample sample, long now, bool untreated)
     {
-        StablePressure=false;
+        StablePressure=LocalDelay=false;
+        if (gateway!=w?.Gateway?.Target)
+        {
+            gateway=w?.Gateway?.Target;
+            gatewayQuiet.Clear();
+            Elevated=0;
+        }
         LoadedMedian=null;
         Current = null;
         Detail = "";
         if (w?.Flow == null || w.Rate <= 0 || w.Flow != flow || Math.Abs(w.Rate-rate)>rate*.2 ||
             (sample!=null && sample.Target!=target))
         {
+            gatewayQuiet.Clear();
             quiet.Clear();
             Elevated = 0;
             Reference = null;
@@ -65,6 +75,13 @@ internal sealed class PathComparison
         latest = sample.Timestamp;
         Current = sample.MeanRttMs;
         bool light = w.Background.Kind==TrafficLoad.Light;
+        while(gatewayQuiet.Count>0 && now-gatewayQuiet.Peek().Time>120000) gatewayQuiet.Dequeue();
+        bool paired=w.Gateway is {Received:>=2,MeanRttMs:>=0} g && Math.Abs((sample.Timestamp-g.Timestamp).TotalSeconds)<5;
+        if(paired && light && untreated)
+        {
+            gatewayQuiet.Enqueue((now,w.Gateway.MeanRttMs.Value));
+            if(gatewayQuiet.Count>9) gatewayQuiet.Dequeue();
+        }
         if (light && untreated)
         {
             lightCount++;
@@ -94,7 +111,10 @@ internal sealed class PathComparison
         // Avoid treating a noisy reference or a single high transfer sample as a stable comparison.
         var deviation=sorted.Select(x=>Math.Abs(x-Reference.Value)).OrderBy(x=>x).ToArray();
         DelayThreshold=Math.Max(Math.Max(10,Reference.Value*.25),3*deviation[deviation.Length/2]);
-        if (!light && delta>=DelayThreshold)
+        bool localized=paired && gatewayQuiet.Count>=3;
+        LocalDelay=localized && w.Gateway.MeanRttMs.Value-gatewayQuiet.Select(x=>x.Rtt).OrderBy(x=>x).ElementAt(gatewayQuiet.Count/2)
+            >=Math.Max(5,delta*.5);
+        if (!light && !LocalDelay && delta>=DelayThreshold)
         {
             if (Elevated==0) pressure.Clear();
             Elevated++;
@@ -111,6 +131,7 @@ internal sealed class PathComparison
         if (untreated && Sustained) delayedCount++;
         Detail=$"ICMP light median {Reference:0.#} ms   Current {Current:0.#} ms   " +
             (light ? "Light traffic" : Sustained ? (StablePressure ? "Steady probe delay during transfers" : "Transfer delay fluctuating") :
-            Elevated>0 ? $"Elevated probe delay {Elevated}/3" : "No sustained probe delay");
+            Elevated>0 ? $"Elevated probe delay {Elevated}/3" : LocalDelay ? "Gateway delay also elevated. WAN attribution withheld." : "No sustained probe delay")+
+            (Sustained ? localized ? " · Possible WAN pressure, gateway stable" : " · Gateway comparison unavailable, location unknown" : "");
     }
 }

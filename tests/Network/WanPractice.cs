@@ -49,7 +49,7 @@ internal static class WanPractice
         finally {Console.WriteLine($"Download body {bytes} bytes over {clock.Elapsed.TotalSeconds:F2} s");}
     }
 
-    public static async Task<int> Run(bool allow,bool download,bool sustained,bool external)
+    public static async Task<int> Run(bool allow,bool download,bool sustained,bool external,bool alternate=false)
     {
         if (external && (download || sustained)) throw new ArgumentException("External observation cannot generate load.");
         using var game=Process.GetProcessesByName(Name).Single();
@@ -60,7 +60,7 @@ internal static class WanPractice
         using var helper=await NetworkHelper.Launch(game.Id,app,true);
         policy.Attach(helper);
         var history=new SessionHistory(null);
-        var options=new Options(Monitoring.Auto,Application:app,OptimizationMode:Optimization.Autonomous,
+        var options=new Options(Monitoring.Auto,Target:alternate?"8.8.8.8":"1.1.1.1",Application:app,OptimizationMode:Optimization.Autonomous,
             AuthorizedApp:app,TraceUdp:true,Tune:allow,AutoUdp:allow);
         var coach=new Coach(options,policy,history,Console.WriteLine) {RequireTransfer=true};
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(external?165:sustained?150:100));
@@ -79,16 +79,34 @@ internal static class WanPractice
         }
         int usable=0, loaded=0, paired=0, steady=0, affected=0, streak=0, longest=0;
         bool baselineReady=false;
+        Peer previous=null;
         var duration=Stopwatch.StartNew();
         try
         {
             for(int i=1;i<=(external?30:sustained?27:18) && (!external || duration.Elapsed.TotalSeconds<120);i++)
             {
                 var wait=Task.Delay(4000,limit.Token);
+                var gateway=external ? EndpointProbes.Gateway() : null;
+                var local=EndpointProbes.Measure(gateway,limit.Token);
+                var gameProbe=EndpointProbes.Measure(previous?.Address,limit.Token);
                 var sample=await NetworkProbe.MeasureAsync(options.Target,5,limit.Token,Guard);
                 await wait;
                 if(game.HasExited || !Single(game.Id)) throw new IOException("Game process changed");
                 var w=JsonSerializer.Deserialize<UdpWindow>(await helper.Request("Timing"));
+                w=w with { Gateway=await local };
+                var picked=EndpointDiscovery.Select(w.Peers);
+                var reply=await gameProbe;
+                if(external && (i<=4 || i%5==0 || picked?.Remote!=previous?.Remote))
+                {
+                    var server=picked;
+                    Console.WriteLine($"PID {game.Id} {w.TraceStatus} peers={w.Peers?.Length} gameplay={server}");
+                    if(server==null) Console.WriteLine(string.Join(" | ",w.Peers.Take(4).Select(p=>p.ToString())));
+                    if(server!=null)
+                    {
+                        Console.WriteLine(EndpointProbes.Describe(server,reply,options.Target,gateway,w.Gateway));
+                    }
+                }
+                previous=picked;
                 if(transfer!=null && (selected!=w.Flow || w.Variation>35))
                 {
                     loadLimit.Cancel();

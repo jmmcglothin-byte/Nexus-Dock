@@ -37,7 +37,13 @@ try {
     }
     'PASS existing application policy protected'
     $env:SD_PROTOCOL = 'Recover'
-    $script:policy = [pscustomobject]@{Name="SpectraDockTrial-$env:SD_ID"}
+    $env:SD_EXPECTED = 'UDP'
+    $script:policy = [pscustomobject]@{Name="SpectraDockTrial-$env:SD_ID";AppPathName='other.exe';IPProtocol='UDP';DSCPValue=34}
+    try { & $worker; throw 'Ownership not checked' }
+    catch { if ($_.Exception.Message -notlike 'Policy ownership mismatch*') { throw } }
+    if (!$script:policy) { throw 'Removed unrelated policy' }
+    'PASS same-name ownership mismatch protected'
+    $script:policy.AppPathName = $env:SD_APP
     & $worker
     if ($script:policy) { throw 'Recovery failed' }
     $script:policy = [pscustomobject]@{Name='Unrelated'}
