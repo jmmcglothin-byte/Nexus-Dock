@@ -1,6 +1,6 @@
 # SpectraDock
 
-The dock for gaming PCs: a frosted-glass Windows 11 dock with live CPU/GPU/RAM temperatures, context-aware app lists, a per-app sound mixer, and full SignalRGB lighting. *(Formerly SpectraDock.)*
+The dock for gaming PCs: a frosted-glass Windows 11 dock with live CPU/GPU/RAM temperatures, context-aware app lists, a per-app sound mixer, and full SignalRGB lighting. *(Formerly Nexus Dock.)*
 
 ## Install
 
@@ -10,7 +10,7 @@ The dock for gaming PCs: a frosted-glass Windows 11 dock with live CPU/GPU/RAM t
 
 It updates itself from then on. Prefer no installer? `SpectraDock.zip` is the portable version.
 
-Settings are saved in `%AppData%\SpectraDock\`, along with a log file to check if something misbehaves. Coming from SpectraDock? Your settings move over automatically.
+Settings are saved in `%AppData%\SpectraDock\`, along with a log file to check if something misbehaves. Coming from Nexus Dock? Your settings move over automatically.
 
 ## Using it
 
