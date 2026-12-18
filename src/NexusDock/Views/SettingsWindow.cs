@@ -1018,6 +1018,131 @@ namespace NexusDock.Views
         }
 
         private readonly System.Collections.Generic.HashSet<string> _expanded = new();
+        private FrameworkElement IconPicker(AppList list)
+        {
+            var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 6) };
+            string page = ListIcons.BuiltIn.FirstOrDefault(p => list.IconKey?.StartsWith(p.Name + "/") == true)?.Name
+                ?? ListIcons.BuiltIn.FirstOrDefault(p => p.Name == list.Name)?.Name ?? "General";
+
+            void SaveIcon()
+            {
+                _dock.SaveSettings();
+                _dock.RebuildTabs();
+                Refresh();
+            }
+
+            void Refresh()
+            {
+                panel.Children.Clear();
+                var selected = list.Apps.FirstOrDefault(a => string.Equals(a.Path, list.PrimaryAppPath, StringComparison.OrdinalIgnoreCase));
+                var header = new WrapPanel();
+                panel.Children.Add(header);
+                header.Children.Add(new ContentControl
+                {
+                    Content = _dock.ListIcon(list, 32), FontFamily = Ui.Glyphs, FontSize = 20,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0)
+                });
+
+                Button Choice(Panel row, string label, bool active, Action click)
+                {
+                    var button = Ui.Button(label);
+                    button.Padding = new Thickness(8, 4, 8, 4);
+                    Highlight(button, active);
+                    button.Click += (_, _) => click();
+                    row.Children.Add(button);
+                    return button;
+                }
+
+                bool appMode = list.UseAppIcon && selected != null;
+                Choice(header, "Built-in", !appMode, () => { list.UseAppIcon = false; SaveIcon(); });
+                var source = Choice(header, "Primary app", appMode, () =>
+                {
+                    list.PrimaryAppPath = (selected ?? list.Apps.First()).Path;
+                    list.UseAppIcon = true;
+                    SaveIcon();
+                });
+                if (list.Apps.Count == 0)
+                {
+                    const string reason = "Add an app below to use its icon.";
+                    Dim(source, reason);
+                    panel.Children.Add(Reason(reason));
+                }
+                if (appMode)
+                {
+                    var apps = new WrapPanel();
+                    panel.Children.Add(apps);
+                    foreach (var app in list.Apps)
+                    {
+                        var pick = Choice(apps, string.IsNullOrWhiteSpace(app.Name) ? app.Path : app.Name,
+                            app == selected, () => { list.PrimaryAppPath = app.Path; SaveIcon(); });
+                        pick.ToolTip = app.Path;
+                        pick.MaxWidth = 240;
+                    }
+                    panel.Children.Add(Reason("Uses the app’s original colors. Switch to Built-in to edit the fallback icon."));
+                    return;
+                }
+
+                var categories = new WrapPanel();
+                panel.Children.Add(categories);
+                foreach (var category in ListIcons.BuiltIn.Select(p => p.Name).Append("Classic"))
+                    Choice(categories, category, page == category, () => { page = category; Refresh(); });
+
+                var icons = new WrapPanel();
+                panel.Children.Add(icons);
+                if (page == "Classic")
+                {
+                    foreach (var glyph in GlyphChoices)
+                    {
+                        var button = Choice(icons, glyph, string.IsNullOrEmpty(list.IconKey) && list.Glyph == glyph,
+                            () => { list.IconKey = ""; list.Glyph = glyph; SaveIcon(); });
+                        button.FontFamily = Ui.Glyphs;
+                    }
+                }
+                else
+                {
+                    foreach (var icon in ListIcons.BuiltIn.First(p => p.Name == page).Icons)
+                    {
+                        string key = page + "/" + icon.Id;
+                        var button = Choice(icons, icon.Id, key == list.IconKey,
+                            () => { list.IconKey = key; SaveIcon(); });
+                        button.Content = new Image { Source = _dock.SymbolPreview(list, icon), Width = 28, Height = 28 };
+                        button.ToolTip = icon.Id;
+                        System.Windows.Automation.AutomationProperties.SetName(button, icon.Id);
+                        button.Padding = new Thickness(4);
+                    }
+                }
+                if (ListIcons.Lookup(list.IconKey) == null)
+                {
+                    panel.Children.Add(Reason("Choose a vector icon from Gaming, Dev, Create or General to customize colors."));
+                    return;
+                }
+
+                void Colors(string title, string current, Action<string> set)
+                {
+                    var row = new WrapPanel();
+                    panel.Children.Add(row);
+                    row.Children.Add(new TextBlock { Text = title, Width = 68, VerticalAlignment = VerticalAlignment.Center });
+                    foreach (var value in new[] { "Primary", "Accent", "Transparent" })
+                        Choice(row, value, current == value, () =>
+                        {
+                            set(value);
+                            if (list.TileColor == list.SymbolColor)
+                            {
+                                if (title == "Symbol") list.TileColor = value == "Transparent" ? "Primary" : "Transparent";
+                                else list.SymbolColor = value == "Transparent" ? "Primary" : "Transparent";
+                            }
+                            SaveIcon();
+                        });
+                }
+                Colors("Symbol", list.SymbolColor, v => list.SymbolColor = v);
+                Colors("Tile", list.TileColor, v => list.TileColor = v);
+                panel.Children.Add(Reason("Accent is the secondary dock color. Matching choices adjust the other layer for visibility."));
+            }
+
+            Refresh();
+            return panel;
+        }
+
         private void ListEditor(AppList list)
         {
             var card = new Border
@@ -1055,23 +1180,7 @@ namespace NexusDock.Views
             head.Children.Add(del);
             stack.Children.Add(head);
 
-            // Icon choice
-            var glyphs = new WrapPanel { Margin = new Thickness(0, 6, 0, 2) };
-            var glyphButtons = new System.Collections.Generic.List<Button>();
-            foreach (var gl in GlyphChoices)
-            {
-                var g = gl;
-                var b = Ui.Button(g);
-                b.FontFamily = Ui.Glyphs;
-                b.Padding = new Thickness(6, 4, 6, 4);
-                b.Margin = new Thickness(0, 0, 4, 4);
-                b.Tag = g;
-                Highlight(b, list.Glyph == g);
-                b.Click += (s, e) => { list.Glyph = g; foreach (var x in glyphButtons) Highlight(x, (string)x.Tag == g); Changed(true); };
-                glyphButtons.Add(b);
-                glyphs.Children.Add(b);
-            }
-            stack.Children.Add(glyphs);
+            stack.Children.Add(IconPicker(list));
 
             // Profile hours
             var prof = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };

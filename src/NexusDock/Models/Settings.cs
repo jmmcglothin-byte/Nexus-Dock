@@ -15,6 +15,11 @@ namespace NexusDock.Models
         public string Id { get; set; } = System.Guid.NewGuid().ToString("N");
         public string Name { get; set; } = "New list";
         public string Glyph { get; set; } = "";
+        public string PrimaryAppPath { get; set; } = "";
+        public bool UseAppIcon { get; set; }
+        public string IconKey { get; set; } = "";
+        public string SymbolColor { get; set; } = "Primary";
+        public string TileColor { get; set; } = "Transparent";
         public List<AppEntry> Apps { get; set; } = new List<AppEntry>();
         // Optional time-of-day profile: the dock switches to this list when the hour enters the window.
         public int? ActiveFrom { get; set; }
@@ -173,9 +178,9 @@ namespace NexusDock.Models
         public static Settings CreateDefault()
         {
             var s = new Settings();
-            s.Lists.Add(new AppList { Name = "Gaming", Glyph = "" });
-            s.Lists.Add(new AppList { Name = "Dev", Glyph = "" });
-            s.Lists.Add(new AppList { Name = "Create", Glyph = "" });
+            s.Lists.Add(new AppList { Name = "Gaming", IconKey = "Gaming/Swords", Glyph = "" });
+            s.Lists.Add(new AppList { Name = "Dev", IconKey = "Dev/Code", Glyph = "" });
+            s.Lists.Add(new AppList { Name = "Create", IconKey = "Create/Pen", Glyph = "" });
             return s;
         }
     }

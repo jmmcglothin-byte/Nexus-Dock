@@ -194,6 +194,7 @@ namespace NexusDock.Views
             {
                 // Explorer (re)started, e.g. right after sign-in: its icon cache is fresh, so reload ours.
                 AppCatalog.ClearIconCache();
+                Dispatcher.BeginInvoke(new Action(RebuildTabs));
                 Dispatcher.BeginInvoke(new Action(RebuildApps));
                 foreach (var v in VM.RunningApps) v.Icon = null;
             }
@@ -443,8 +444,11 @@ namespace NexusDock.Views
                 var wc = WallpaperColors.Extract();
                 if (wc.HasValue) { _primary = wc.Value.primary; _accent = wc.Value.accent; }
             }
+            bool paletteChanged = (VM.PrimaryBrush as SolidColorBrush)?.Color != _primary ||
+                                  (VM.AccentBrush as SolidColorBrush)?.Color != _accent;
             VM.PrimaryBrush = Frozen(_primary);
             VM.AccentBrush = Frozen(_accent);
+            if (paletteChanged) RebuildTabs();
             _lightsWereStreaming = true; // force a repaint of the default light colors
             _neonStaticPainted = false;
             RenderLights();
@@ -475,12 +479,43 @@ namespace NexusDock.Views
         // Tabs & apps
         // =====================================================================
 
+        internal ImageSource SymbolPreview(AppList list, ListIcons.Symbol icon) =>
+            ListIcons.Draw(icon, list, VM.PrimaryBrush, VM.AccentBrush);
+
+        internal object ListIcon(AppList list, int size)
+        {
+            var symbol = ListIcons.Lookup(list.IconKey);
+            bool useApp = list.UseAppIcon && !string.IsNullOrEmpty(list.PrimaryAppPath) &&
+                list.Apps.Any(a => string.Equals(a.Path, list.PrimaryAppPath, StringComparison.OrdinalIgnoreCase));
+            object fallback = symbol == null ? list.Glyph :
+                new Image { Width = size, Height = size, Source = SymbolPreview(list, symbol) };
+            if (!useApp) return fallback;
+            var slot = new ContentControl
+            {
+                Content = fallback, Width = size, Height = size, FontFamily = Ui.Glyphs,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center, Focusable = false
+            };
+            LoadPrimaryIcon(slot, list.PrimaryAppPath);
+            return slot;
+        }
+
+        private static async void LoadPrimaryIcon(ContentControl slot, string path)
+        {
+            try
+            {
+                var source = await Task.Run(() => AppCatalog.GetIcon(path));
+                if (source != null) slot.Content = new Image { Source = source, Width = slot.Width, Height = slot.Height };
+            }
+            catch (Exception ex) { Log.Error("Primary app icon", ex); }
+        }
+
         public void RebuildTabs()
         {
             VM.Tabs.Clear();
             VM.Tabs.Add(new TabVM { Id = Settings.TopListId, Name = "Top used (middle-click to open all)", Glyph = "", IsActive = S.ActiveList == Settings.TopListId });
             foreach (var l in S.Lists)
-                VM.Tabs.Add(new TabVM { Id = l.Id, Name = l.Name + " (middle-click to open all)", Glyph = l.Glyph, IsActive = S.ActiveList == l.Id });
+                VM.Tabs.Add(new TabVM { Id = l.Id, Name = l.Name + " (middle-click to open all)", Glyph = ListIcon(l, 24), IsActive = S.ActiveList == l.Id });
         }
 
         private List<AppEntry> EntriesFor(string listId)
@@ -777,7 +812,7 @@ namespace NexusDock.Views
             var stack = new StackPanel { MinWidth = 210 };
             stack.Children.Add(new TextBlock { Text = app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6), TextTrimming = TextTrimming.CharacterEllipsis });
 
-            void Item(string glyph, string text, Action act, bool danger = false, double indent = 0)
+            void Item(object glyph, string text, Action act, bool danger = false, double indent = 0)
             {
                 var b = MenuButton(glyph, text, danger, indent);
                 b.Click += (s, e) => { popup.IsOpen = false; act(); };
@@ -790,7 +825,7 @@ namespace NexusDock.Views
             foreach (var list in S.Lists.Where(l => l.Id != S.ActiveList))
             {
                 var l = list;
-                Item(l.Glyph, l.Name, () => AddToList(l, app.Path), indent: 14);
+                Item(ListIcon(l, 18), l.Name, () => AddToList(l, app.Path), indent: 14);
             }
             Item("", "New list…", () =>
             {
@@ -832,6 +867,7 @@ namespace NexusDock.Views
                 S.Lists.FirstOrDefault(l => l.Id == S.ActiveList)?.Apps
                     .RemoveAll(a => a.Path.Equals(app.Path, StringComparison.OrdinalIgnoreCase));
             }
+            RebuildTabs();
             SaveSettings();
             RebuildApps();
         }
@@ -849,6 +885,7 @@ namespace NexusDock.Views
                 if (gone)
                 {
                     foreach (var l in S.Lists) l.Apps.RemoveAll(a => a.Path.Equals(app.Path, StringComparison.OrdinalIgnoreCase));
+                    RebuildTabs();
                     S.LaunchCounts.Remove(app.Path);
                     SaveSettings();
                     RebuildApps();
@@ -1853,7 +1890,7 @@ namespace NexusDock.Views
             popup.Placement = PlacementMode.Right;
             var stack = new StackPanel { MinWidth = 200 };
             stack.Children.Add(new TextBlock { Text = app.Name, Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 2, 8, 6) });
-            void Item(string glyph, string text, Action act, bool danger = false, double indent = 0)
+            void Item(object glyph, string text, Action act, bool danger = false, double indent = 0)
             {
                 var b = MenuButton(glyph, text, danger, indent);
                 b.Click += (s, e) => { popup.IsOpen = false; parent.IsOpen = false; act(); };
@@ -1865,7 +1902,7 @@ namespace NexusDock.Views
             foreach (var list in S.Lists)
             {
                 var l = list;
-                Item(l.Glyph, l.Name, () => { AddToList(l, dockPath, app.Name); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
+                Item(ListIcon(l, 18), l.Name, () => { AddToList(l, dockPath, app.Name); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
             }
             if (!app.IsStoreApp)
             {
@@ -2227,11 +2264,16 @@ namespace NexusDock.Views
             return border;
         }
 
-        private Button MenuButton(string glyph, string text, bool danger = false, double indent = 0)
+        private Button MenuButton(object glyph, string text, bool danger = false, double indent = 0)
         {
             var color = danger ? new SolidColorBrush(Color.FromRgb(255, 138, 128)) : new SolidColorBrush(Color.FromRgb(234, 255, 251));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(indent, 0, 0, 0) };
-            row.Children.Add(new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, Width = 22, VerticalAlignment = VerticalAlignment.Center });
+            if (glyph is FrameworkElement image)
+            {
+                image.Margin = new Thickness(0, 0, 4, 0);
+                row.Children.Add(image);
+            }
+            else row.Children.Add(new TextBlock { Text = glyph as string, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13, Width = 22, VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(new TextBlock { Text = text, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260 });
             var b = new Button
             {

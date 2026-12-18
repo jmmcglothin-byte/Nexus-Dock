@@ -57,7 +57,8 @@ namespace NexusDock.ViewModels
     {
         public string Id { get; set; }
         public string Name { get; set; }
-        public string Glyph { get; set; }
+        private object _glyph;
+        public object Glyph { get => _glyph; set => Set(ref _glyph, value); }
         private bool _active; public bool IsActive { get => _active; set => Set(ref _active, value); }
     }
 
