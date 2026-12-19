@@ -830,19 +830,13 @@ namespace NexusDock.Views
 
             Item("", "Open", () => { if (!(app.IsRunning && AppCatalog.FocusExisting(app.ExePath))) { AppCatalog.Launch(app.Path, app.Entry.Args); CountLaunch(app.Path); } });
             Item("", "Open new window", () => { AppCatalog.Launch(app.Path, app.Entry.Args); CountLaunch(app.Path); });
-            stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
+            stack.Children.Add(new TextBlock { Text = "Add to LiveDock", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
             foreach (var list in S.Lists.Where(l => l.Id != S.ActiveList))
             {
                 var l = list;
-                Item(ListIcon(l, 18), l.Name, () => AddToList(l, app.Path), indent: 14);
+                Item(ListIcon(l, 18), l.Name, () => AddToList(l, app.Path, app.Name, app.Entry.Args), indent: 14);
             }
-            Item("", "New list…", () =>
-            {
-                var l = new AppList { Name = "List " + (S.Lists.Count + 1), Glyph = "" };
-                S.Lists.Add(l);
-                AddToList(l, app.Path);
-                RebuildTabs();
-            }, indent: 14);
+            Item("", "Create LiveDock…", () => AddToDock(new[] { app.Entry }, createOnly: true), indent: 14);
             if (!Targets.IsSpecial(app.Path))
                 Item("", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));
             Item("", "Remove from dock", () => RemoveFromCurrent(app));
@@ -857,10 +851,10 @@ namespace NexusDock.Views
             popup.IsOpen = true;
         }
 
-        private void AddToList(AppList list, string path, string name = null)
+        private void AddToList(AppList list, string path, string name = null, string args = "")
         {
-            if (!list.Apps.Any(a => a.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                list.Apps.Add(new AppEntry { Path = path, Name = name ?? AppCatalog.DisplayName(path) });
+            if (!list.Apps.Any(a => a.Path.Equals(path, StringComparison.OrdinalIgnoreCase) && a.Args == args))
+                list.Apps.Add(new AppEntry { Path = path, Name = name ?? AppCatalog.DisplayName(path), Args = args });
             SaveSettings();
             Notify($"Added to {list.Name}");
         }
@@ -1071,6 +1065,12 @@ namespace NexusDock.Views
 
         private void App_DragOver(object sender, DragEventArgs e)
         {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0 && files.All(CanPin)
+                || DroppedUrl(e.Data) != null)
+            {
+                Window_DragOver(sender, e);
+                return;
+            }
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         }
@@ -1078,7 +1078,13 @@ namespace NexusDock.Views
         private void App_Drop(object sender, DragEventArgs e)
         {
             e.Handled = true;
-            if (!(((FrameworkElement)sender).Tag is AppItemVM app) || !(e.Data.GetData(DataFormats.FileDrop) is string[] files)) return;
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null || (files.Length > 0 && files.All(CanPin)))
+            {
+                Window_Drop(sender, e);
+                return;
+            }
+            if (!(((FrameworkElement)sender).Tag is AppItemVM app)) return;
             foreach (var f in files) AppCatalog.Launch(app.Path, fileToOpen: f);
             CountLaunch(app.Path);
         }
@@ -1109,31 +1115,22 @@ namespace NexusDock.Views
             e.Handled = true;
         }
 
+        private static bool CanPin(string path) => Targets.IsWeb(path) ||
+            new[] { ".exe", ".lnk", ".url", ".bat", ".cmd" }.Contains(System.IO.Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
         private void Window_Drop(object sender, DragEventArgs e)
         {
             string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (files == null && DroppedUrl(e.Data) is string url) files = new[] { url };
             if (files == null) return;
-            var pinnable = files.Where(f => Targets.IsWeb(f) || new[] { ".exe", ".lnk", ".url", ".bat", ".cmd" }
-                .Contains(System.IO.Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToList();
+            var pinnable = files.Where(CanPin).ToList();
             if (pinnable.Count == 0) return;
 
-            AppList target = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList);
-            if (target == null)
-            {
-                target = S.Lists.FirstOrDefault(l => l.Name == "Pinned");
-                if (target == null)
-                {
-                    target = new AppList { Name = "Pinned", Glyph = "" };
-                    S.Lists.Insert(0, target);
-                }
-            }
-            foreach (var f in pinnable)
-                if (!target.Apps.Any(a => a.Path.Equals(f, StringComparison.OrdinalIgnoreCase)))
-                    target.Apps.Add(new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) });
-            SaveSettings();
-            if (S.ActiveList != target.Id) { S.ActiveList = target.Id; RebuildTabs(); }
-            RebuildApps();
+            e.Handled = true;
+            e.Effects = DragDropEffects.Link;
+            // Finish the Windows drag operation before showing a modal destination chooser.
+            Dispatcher.BeginInvoke(new Action(() => AddToDock(pinnable.Select(f =>
+                new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) }))));
         }
 
         // =====================================================================
@@ -1625,13 +1622,9 @@ namespace NexusDock.Views
                 stack.Children.Add(b);
             }
             Item("\uE768", "Open", () => RunningAppsService.Open(app));
-            Item("\uE718", "Pin to the dock", () =>
-            {
-                var list = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList) ?? S.Lists.FirstOrDefault();
-                if (list == null) { list = new AppList { Name = "Pinned", Glyph = "\uE718" }; S.Lists.Add(list); RebuildTabs(); }
-                AddToList(list, app.ExePath);
-                if (S.ActiveList == list.Id) RebuildApps();
-            });
+            AppEntry RunningEntry() => new AppEntry { Path = RunningAppsService.PinPath(app), Name = app.Name };
+            Item("\uE718", "Pin to the dock…", () => AddToDock(new[] { RunningEntry() }));
+            Item("\uE710", "Create LiveDock…", () => AddToDock(new[] { RunningEntry() }, createOnly: true));
             Item("\uE838", "Open file location", () => AppCatalog.OpenFileLocation(app.ExePath));
             Item("\uE711", "Close app", async () =>
             {
@@ -1877,12 +1870,15 @@ namespace NexusDock.Views
             }
             string dockPath = app.IsStoreApp ? Targets.StorePath(app.StoreAppId) : app.Path;
             Item("\uE768", "Open", () => { AllAppsService.Launch(app); CountLaunch(dockPath); });
-            stack.Children.Add(new TextBlock { Text = "Add to list", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
+            stack.Children.Add(new TextBlock { Text = "Add to LiveDock", Opacity = 0.65, FontSize = 12, Margin = new Thickness(8, 6, 8, 2) });
             foreach (var list in S.Lists)
             {
                 var l = list;
                 Item(ListIcon(l, 18), l.Name, () => { AddToList(l, dockPath, app.Name); if (S.ActiveList == l.Id) RebuildApps(); }, indent: 14);
             }
+            Item("\uE710", "Create LiveDock…", () => AddToDock(new[] {
+                new AppEntry { Path = dockPath, Name = app.Name }
+            }, createOnly: true), indent: 14);
             if (!app.IsStoreApp)
             {
                 Item("\uE838", "Open file location", () => AppCatalog.OpenFileLocation(app.Path));

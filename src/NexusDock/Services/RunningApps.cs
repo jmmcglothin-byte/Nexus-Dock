@@ -10,6 +10,7 @@ namespace NexusDock.Services
 {
     public class RunningApp
     {
+        public uint ProcessId { get; set; }
         public string ExePath { get; set; }
         public string Name { get; set; }
         public bool HasWindow { get; set; }
@@ -36,6 +37,27 @@ namespace NexusDock.Services
             "SecurityHealthSystray", "smartscreen", "msedgewebview2", "Widgets", "WidgetService", "PhoneExperienceHost",
             "CrossDeviceResume", "LockApp", "SystemSettings", "ApplicationFrameHost", "explorer"
         };
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, System.Text.StringBuilder id);
+
+        // Pin the packaged app identity so updates can change its executable path.
+        public static string PinPath(RunningApp app)
+        {
+            if (!string.Equals(Native.GetProcessPath(app.ProcessId), app.ExePath, StringComparison.OrdinalIgnoreCase))
+                return app.ExePath;
+            var handle = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, app.ProcessId);
+            if (handle == IntPtr.Zero) return app.ExePath;
+            try
+            {
+                var id = new System.Text.StringBuilder(256);
+                uint length = (uint)id.Capacity;
+                if (GetApplicationUserModelId(handle, ref length, id) == 0 && id.ToString().Contains('!'))
+                    return Targets.StorePath(id.ToString());
+            }
+            finally { Native.CloseHandle(handle); }
+            return app.ExePath;
+        }
 
         public static List<RunningApp> List()
         {
@@ -70,6 +92,7 @@ namespace NexusDock.Services
                     if (!hasWindow && SkipWords.Any(w => lower.Contains(w))) continue;
                     apps[path] = new RunningApp
                     {
+                        ProcessId = (uint)proc.Id,
                         ExePath = path,
                         Name = AppCatalog.DisplayName(path),
                         HasWindow = hasWindow,

@@ -78,6 +78,8 @@ namespace NexusDock.Views
                 if (!_floats.TryGetValue(layout.Id, out var panel))
                 {
                     panel = new FloatingPanel(this, layout, VM) { Topmost = S.DockOnTop };
+                    panel.DragOver += Window_DragOver;
+                    panel.Drop += Window_Drop;
                     panel.ApplyStyle(IsFlat, _noBackdrop);
                     _floats[layout.Id] = panel;
                 }

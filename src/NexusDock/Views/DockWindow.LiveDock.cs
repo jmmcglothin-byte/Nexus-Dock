@@ -18,7 +18,7 @@ namespace NexusDock.Views
     {
         private Popup _livePopup;
         private bool _launchingGroup;
-        private readonly Dictionary<string, long> _recentStarts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(string Path, string Args), long> _recentStarts = new();
 
         private void CloseLiveDock()
         {
@@ -118,14 +118,17 @@ namespace NexusDock.Views
             {
                 launch.Content = primary == null ? "Add apps" : group.LaunchAll ? "Launch all" : "Launch";
                 detail.Text = primary == null ? "Choose apps for this group" :
-                    group.LaunchAll ? $"Launch all · {group.Apps.Count} apps" : "Launch " + EntryName(primary);
+                    group.LaunchAll ? $"Launch all · {group.Apps.Count} apps" : "Only " + EntryName(primary);
             }
+            Task LaunchSelection(AppEntry app) =>
+                LaunchGroupAsync(group, group.LaunchAll && app == primary ? group.Apps : new[] { app });
+
             Label();
             launch.Click += async (_, _) =>
             {
                 if (primary == null) { Edit(); return; }
                 popup.IsOpen = false;
-                await LaunchGroupAsync(group, group.LaunchAll ? group.Apps : new[] { primary });
+                await LaunchSelection(primary);
             };
 
             var tiles = new WrapPanel { Width = 392 };
@@ -147,7 +150,7 @@ namespace NexusDock.Views
                 button.Click += async (_, _) =>
                 {
                     popup.IsOpen = false;
-                    await LaunchGroupAsync(group, new[] { app });
+                    await LaunchSelection(app);
                 };
                 if (S.AnimateIcons && SystemParameters.ClientAreaAnimation)
                 {
@@ -240,25 +243,24 @@ namespace NexusDock.Views
             {
                 var primary = group?.Primary();
                 var entries = requested.OrderBy(a => a == primary).ToList();
-                var running = await Task.Run(AppCatalog.RunningExePaths);
-                if (_quitting) return;
-                foreach (var path in _recentStarts.Where(p => p.Value < Environment.TickCount64).Select(p => p.Key).ToArray())
-                    _recentStarts.Remove(path);
+                foreach (var key in _recentStarts.Where(p => p.Value < Environment.TickCount64).Select(p => p.Key).ToArray())
+                    _recentStarts.Remove(key);
+
+                // Release popup capture before restoring windows. Let Explorer dispatch
+                // each activation before sending it another Store app request.
+                await Task.Yield();
                 foreach (var app in entries)
                 {
-                    string path = AppCatalog.ResolveTarget(app.Path);
-                    if (string.IsNullOrWhiteSpace(path)) continue;
-                    bool active = running.Contains(path) || ((Targets.IsStore(path) || path.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
-                        && running.Any(exe => AppMatch.Matches(app.Path, exe)));
-                    if (active)
+                    if (_quitting) return;
+                    if (string.IsNullOrWhiteSpace(app.Path)) continue;
+                    var key = (app.Path, app.Args ?? "");
+                    if (!AppCatalog.FocusPlainApp(app.Path, app.Args))
                     {
-                        if (app == primary || entries.Count == 1) AppCatalog.FocusExisting(path);
-                    }
-                    else if (!_recentStarts.ContainsKey(path))
-                    {
+                        if (_recentStarts.ContainsKey(key)) continue;
                         if (!AppCatalog.TryLaunch(app.Path, app.Args)) continue;
-                        _recentStarts[path] = Environment.TickCount64 + 3000;
+                        _recentStarts[key] = Environment.TickCount64 + 1500;
                         CountLaunch(app.Path);
+                        if (app != entries[^1]) await Task.Delay(160);
                     }
                     if (app == primary) StartGroupScene(group);
                 }

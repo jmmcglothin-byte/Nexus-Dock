@@ -197,7 +197,7 @@ namespace NexusDock.Views
             var root = new DockPanel { Margin = new Thickness(16) };
             var search = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(8, 5, 8, 5), Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)), Foreground = Ui.Text, BorderBrush = Ui.Line, CaretBrush = Ui.Text };
             var hint = new TextBlock { Text = "Loading your apps…", Foreground = Ui.Dim, Margin = new Thickness(2, 0, 0, 8) };
-            var list = new ListBox { SelectionMode = SelectionMode.Extended, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text };
+            var list = new ListBox { SelectionMode = SelectionMode.Multiple, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Ui.Text };
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
             var cancel = Ui.Button("Cancel"); cancel.IsCancel = true;
@@ -209,8 +209,16 @@ namespace NexusDock.Views
             Content = root;
 
             System.Collections.Generic.List<NexusDock.Services.InstalledApp> all = new System.Collections.Generic.List<NexusDock.Services.InstalledApp>();
+            void RefreshCount()
+            {
+                add.IsEnabled = Picked.Count > 0;
+                add.Content = Picked.Count == 0 ? "Add" : $"Add ({Picked.Count})";
+            }
+
+            bool updating = false;
             void Fill()
             {
+                updating = true;
                 string q = search.Text.Trim();
                 list.Items.Clear();
                 foreach (var a in all)
@@ -219,18 +227,39 @@ namespace NexusDock.Views
                     var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 3, 2, 3) };
                     row.Children.Add(new Image { Source = a.Icon, Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) });
                     row.Children.Add(new TextBlock { Text = a.Name + (a.IsStoreApp ? "   (Store app)" : ""), VerticalAlignment = VerticalAlignment.Center });
-                    list.Items.Add(new ListBoxItem { Content = row, Tag = a, Foreground = Ui.Text });
+                    var item = new ListBoxItem { Content = row, Tag = a, Foreground = Ui.Text };
+                    list.Items.Add(item);
+                    item.IsSelected = Picked.Contains(a);
                 }
+                updating = false;
             }
             search.TextChanged += (s, e) => Fill();
-            list.SelectionChanged += (s, e) => add.IsEnabled = list.SelectedItems.Count > 0;
+            list.SelectionChanged += (_, e) =>
+            {
+                if (updating) return;
+                foreach (ListBoxItem item in e.RemovedItems)
+                    Picked.Remove((NexusDock.Services.InstalledApp)item.Tag);
+                foreach (ListBoxItem item in e.AddedItems)
+                {
+                    var app = (NexusDock.Services.InstalledApp)item.Tag;
+                    if (!Picked.Contains(app)) Picked.Add(app);
+                }
+                RefreshCount();
+            };
             void Done()
             {
-                foreach (ListBoxItem i in list.SelectedItems) Picked.Add((NexusDock.Services.InstalledApp)i.Tag);
                 if (Picked.Count > 0) DialogResult = true;
             }
             add.Click += (s, e) => Done();
-            list.MouseDoubleClick += (s, e) => Done();
+            list.PreviewMouseDoubleClick += (s, e) =>
+            {
+                if (ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is ListBoxItem item)
+                {
+                    e.Handled = true;
+                    item.IsSelected = true;
+                    Done();
+                }
+            };
             cancel.Click += (s, e) => DialogResult = false;
 
             Loaded += async (s, e) =>
@@ -238,7 +267,7 @@ namespace NexusDock.Views
                 search.Focus();
                 try { all = await System.Threading.Tasks.Task.Run(() => NexusDock.Services.AllAppsService.LoadAsync()); }
                 catch (Exception ex) { NexusDock.Services.Log.Error("App picker", ex); }
-                hint.Text = all.Count + " apps · Ctrl-click to pick several · type to search";
+                hint.Text = all.Count + " apps · Click to select · search keeps your picks";
                 Fill();
             };
         }

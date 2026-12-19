@@ -625,7 +625,7 @@ namespace NexusDock.Views
             });
             SubSection("Your lists");
             foreach (var list in S.Lists.ToList()) ListEditor(list);
-            var add = Ui.Button("+ New list");
+            var add = Ui.Button("+ New LiveDock");
             add.HorizontalAlignment = HorizontalAlignment.Left;
             add.Click += (s, e) => { var created = new AppList { Name = "List " + (S.Lists.Count + 1) }; S.Lists.Add(created); _expanded.Add(created.Id); Changed(true); Rebuild(); };
             _root.Children.Add(add);
@@ -1315,14 +1315,10 @@ namespace NexusDock.Views
             {
                 var dlg = new AppPickerWindow(list.Name) { Owner = this };
                 if (dlg.ShowDialog() != true) return;
-                foreach (var p in dlg.Picked)
+                _dock.AddToDock(dlg.Picked.Select(p => new AppEntry
                 {
-                    string path = p.IsStoreApp ? Targets.StorePath(p.StoreAppId) : p.Path;
-                    if (!list.Apps.Any(x => x.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                        list.Apps.Add(new AppEntry { Path = path, Name = p.Name });
-                }
-                Changed(true);
-                Rebuild();
+                    Path = p.IsStoreApp ? Targets.StorePath(p.StoreAppId) : p.Path, Name = p.Name
+                }), list);
             };
             var addSite = Ui.Button("+ Website…");
             addSite.Padding = new Thickness(10, 3, 10, 3);
@@ -1330,10 +1326,7 @@ namespace NexusDock.Views
             {
                 var dlg = new WebsiteDialog { Owner = this };
                 if (dlg.ShowDialog() != true) return;
-                if (!list.Apps.Any(x => x.Path.Equals(dlg.Url, StringComparison.OrdinalIgnoreCase)))
-                    list.Apps.Add(new AppEntry { Path = dlg.Url, Name = dlg.SiteName });
-                Changed(true);
-                Rebuild();
+                _dock.AddToDock(new[] { new AppEntry { Path = dlg.Url, Name = dlg.SiteName } }, list);
             };
             var addApp = Ui.Button("+ File…");
             addApp.ToolTip = "Browse for an .exe, shortcut or script";
@@ -1342,11 +1335,7 @@ namespace NexusDock.Views
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Apps and shortcuts|*.exe;*.lnk;*.url;*.bat;*.cmd", Multiselect = true, DereferenceLinks = false };
                 if (dlg.ShowDialog(this) != true) return;
-                foreach (var f in dlg.FileNames)
-                    if (!list.Apps.Any(x => x.Path.Equals(f, StringComparison.OrdinalIgnoreCase)))
-                        list.Apps.Add(new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) });
-                Changed(true);
-                Rebuild();
+                _dock.AddToDock(dlg.FileNames.Select(f => new AppEntry { Path = f, Name = AppCatalog.DisplayName(f) }), list);
             };
             addRow.Children.Add(addInstalled);
             addRow.Children.Add(addSite);

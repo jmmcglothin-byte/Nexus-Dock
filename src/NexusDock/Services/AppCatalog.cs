@@ -35,7 +35,7 @@ namespace NexusDock.Services
                 Recency.RemoveLast();
             }
         }
-        private static readonly ConcurrentDictionary<string, string> LinkCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, (string Target, bool HasArguments)> LinkCache = new(StringComparer.OrdinalIgnoreCase);
 
         // ---------- names & shortcuts ----------
 
@@ -62,17 +62,18 @@ namespace NexusDock.Services
         public static string ResolveTarget(string path)
         {
             if (string.IsNullOrEmpty(path) || !path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return path;
-            if (LinkCache.TryGetValue(path, out var known)) return known;
+            if (LinkCache.TryGetValue(path, out var known)) return known.Target;
             try
             {
                 Type t = Type.GetTypeFromProgID("WScript.Shell");
                 dynamic shell = Activator.CreateInstance(t);
                 dynamic link = shell.CreateShortcut(path);
                 string target = link.TargetPath as string;
+                bool hasArguments = !string.IsNullOrWhiteSpace(link.Arguments as string);
                 Marshal.FinalReleaseComObject(link);
                 Marshal.FinalReleaseComObject(shell);
                 if (string.IsNullOrEmpty(target)) return path;   // not cached: right after boot this can fail, so try again later
-                LinkCache[path] = target;
+                LinkCache[path] = (target, hasArguments);
                 return target;
             }
             catch { return path; }
@@ -305,6 +306,17 @@ namespace NexusDock.Services
             if (Native.IsIconic(found)) Native.ShowWindow(found, Native.SW_RESTORE);
             Native.SetForegroundWindow(found);
             return true;
+        }
+
+        // Two installed web apps can share a browser executable. A shortcut with
+        // arguments must be activated through its own shell entry.
+        public static bool FocusPlainApp(string path, string args)
+        {
+            if (Targets.IsSpecial(path) || !string.IsNullOrWhiteSpace(args)) return false;
+            string target = ResolveTarget(path);
+            if (!target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+            if (LinkCache.TryGetValue(path, out var link) && link.HasArguments) return false;
+            return FocusExisting(target);
         }
 
         // ---------- launching ----------
