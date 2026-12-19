@@ -105,7 +105,7 @@ public partial class SettingsWindow
         var colors = new LinearGradientBrush(DockWindow.ParseColor(s.PrimaryColor, Colors.White),
             DockWindow.ParseColor(s.AccentColor, Colors.White), 0);
         _root.Children.Add(new Border { Background = colors, CornerRadius = new CornerRadius(6), Height = 12, Margin = new Thickness(0,8,0,4) });
-        Hint($"{s.DockStyle}   ·   {edge}   ·   {s.DockScale:P0}   ·   {s.IconSize:0} px icons");
+        Hint($"{s.DockStyle}   ·   {edge}   ·   {s.DockScale:P0}   ·   {s.IconSize:0} px pinned icons   ·   Popouts {s.PopoutIconScale}%");
         Hint("Main dock   " + (main.Modules.Count == 0 ? "Empty" : string.Join("  ·  ", main.Modules.Select(ModuleIds.Title))));
         foreach (var f in s.Panels.Where(p => !p.IsMain))
             Hint((f.Vertical ? "Vertical panel   " : "Horizontal panel   ") + string.Join("  ·  ", f.Modules.Select(ModuleIds.Title)));

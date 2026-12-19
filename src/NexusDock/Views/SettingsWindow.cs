@@ -610,7 +610,11 @@ namespace NexusDock.Views
             Locked(Toggle("Open popouts from list tabs", S.LiveDock, v => { S.LiveDock = v; Changed(true); Rebuild(); },
                 "When off, clicking a tab only switches the pinned apps."),
                 !VisibleModule(ModuleIds.Tabs), "Show List tabs in Modules to open LiveDock panels.");
-            SubSection("App icons");
+            var scale = PopoutScaleRow();
+            Locked(scale, !VisibleModule(ModuleIds.Tabs) || !S.LiveDock, !VisibleModule(ModuleIds.Tabs)
+                ? "Show List tabs in Modules to use popouts." : "Turn on “Open popouts from list tabs” above.");
+            Hint("Applies to popouts using global scaling. Use a popout’s gear to override its size or turn off primary highlighting.");
+            SubSection("Pinned apps and list tabs");
             bool tabs = VisibleModule(ModuleIds.Tabs);
             Locked(SliderRow("Pinned icon size", 32, 64, S.IconSize, v => $"{v:0} px",
                 v => { S.IconSize = Math.Round(v); Changed(); }), !apps && !(tabs && S.MatchPinnedIconSize),
@@ -915,7 +919,30 @@ namespace NexusDock.Views
             return row;
         }
 
-        private Grid SliderRow(string label, double min, double max, double value, Func<double, string> fmt, Action<double> onChange)
+        private Grid PopoutScaleRow(AppList group = null)
+        {
+            string label = group == null ? "Global popout icon scale" : "Popout icon scale";
+            var sizes = new TextBlock { Foreground = Ui.Dim, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            string Describe(double percent)
+            {
+                int size = PopoutLayout.BaseSize((int)percent);
+                sizes.Text = group == null ? $"Icons {size} px   ·   Highlighted primary {size * 2} px"
+                    : group.HighlightPrimary && group.Apps.Count > 1
+                    ? $"Primary {size * 2} px   ·   Companions {size} px" : $"All icons {size} px";
+                return $"{percent:0}%";
+            }
+            // Record the value immediately so switching modes mid-debounce never loses an override.
+            var row = SliderRow(label, PopoutLayout.MinScale, PopoutLayout.MaxScale,
+                group?.EffectiveIconScale(S) ?? S.PopoutIconScale, Describe, _ => _dock.SaveSettings(), value =>
+                {
+                    if (group == null) S.PopoutIconScale = (int)value;
+                    else group.ManualIconScale = (int)value;
+                });
+            ((StackPanel)row.Children[0]).Children.Add(sizes);
+            return row;
+        }
+
+        private Grid SliderRow(string label, double min, double max, double value, Func<double, string> fmt, Action<double> onChange, Action<double> onInput = null)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
             var readout = new TextBlock { Text = fmt(value), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim };
@@ -928,7 +955,7 @@ namespace NexusDock.Views
             System.Windows.Automation.AutomationProperties.SetName(slider, label);
             var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             debounce.Tick += (s, e) => { debounce.Stop(); onChange(slider.Value); };
-            slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); if (_page == "Welcome") onChange(slider.Value); else debounce.Start(); };
+            slider.ValueChanged += (s, e) => { onInput?.Invoke(slider.Value); readout.Text = fmt(slider.Value); debounce.Stop(); if (_page == "Welcome") onChange(slider.Value); else debounce.Start(); };
             panel.Children.Add(slider);
             panel.Children.Add(readout);
             return LabeledRow(label, panel);
@@ -1334,6 +1361,19 @@ namespace NexusDock.Views
                 if (reason != inactive) stack.Children.Add(Reason(reason));
             }
             if (inactive != null) stack.Children.Add(Reason(inactive));
+            Option("Highlight primary app", list.HighlightPrimary, v => list.HighlightPrimary = v,
+                inactive ?? (list.Apps.Count < 2 ? "Add a second app to highlight the primary at twice its size." : null), refresh: true);
+            Option("Use global icon scale", list.UseGlobalIconScale, v => list.SetGlobalScaling(v, S), inactive, refresh: true);
+            var scale = PopoutScaleRow(list);
+            _root.Children.Remove(scale);
+            stack.Children.Add(scale);
+            if (inactive != null) Dim(scale, inactive);
+            else if (list.UseGlobalIconScale)
+            {
+                const string why = "Turn off “Use global icon scale” to adjust this LiveDock independently.";
+                Dim(scale, why);
+                stack.Children.Add(Reason(why));
+            }
             Option("Show names in this popout", list.ShowTileNames, v => list.ShowTileNames = v, inactive);
             Option("Show CPU, GPU and RAM gauges", list.ShowLiveGauges, v => list.ShowLiveGauges = v, inactive);
             Option("Sync launch button color with SignalRGB", list.SyncLaunchColor, v => list.SyncLaunchColor = v,

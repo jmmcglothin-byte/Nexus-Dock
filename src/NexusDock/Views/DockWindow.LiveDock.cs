@@ -132,8 +132,15 @@ namespace NexusDock.Views
             };
 
             int count = group.Apps.Count;
-            int columns = count switch { <= 2 => 2, 3 or 5 or 6 => 3, _ => 4 };
-            double width = columns switch { 2 => 316, 3 => 390, _ => 472 };
+            var layout = new PopoutLayout(group, S);
+            var screenPoint = anchor.PointToScreen(new Point(0, 0));
+            var work = System.Windows.Forms.Screen.FromPoint(
+                new System.Drawing.Point((int)screenPoint.X, (int)screenPoint.Y)).WorkingArea;
+            var dpi = VisualTreeHelper.GetDpi(anchor);
+            double cellWidth = layout.Size + (group.ShowTileNames ? 48 : 34);
+            double width = Math.Max(296, layout.Columns * cellWidth);
+            if (layout.Rows > 2) width += SystemParameters.VerticalScrollBarWidth;
+            width = Math.Min(width, Math.Max(240, work.Width / dpi.DpiScaleX - 64));
             var panel = new StackPanel { Width = width, Margin = new Thickness(18, 12, 18, 18) };
 
             void Edit()
@@ -165,11 +172,19 @@ namespace NexusDock.Views
             panel.Children.Add(new Border { Height = 1, Background = Ui.Line, Margin = new Thickness(0, 9, 0, 10) });
 
             var primary = group.Primary();
-            int rowHeight = group.ShowTileNames ? 122 : 94;
-            var tiles = new UniformGrid { Columns = count == 1 ? 1 : columns };
-            foreach (var app in group.Apps)
+            int rowHeight = layout.Size + (group.ShowTileNames ? 52 : 30);
+            double viewportHeight = Math.Min(2 * rowHeight, Math.Max(100, work.Height / dpi.DpiScaleY - 220));
+            double bar = layout.Rows * rowHeight > viewportHeight ? SystemParameters.VerticalScrollBarWidth : 0;
+            var tiles = new Grid { Width = Math.Max(layout.Columns * (layout.Size + 30), width + 12 - bar) };
+            for (int col = 0; col < layout.Columns; col++) tiles.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int row = 0; row < layout.Rows; row++)
+                tiles.RowDefinitions.Add(new RowDefinition { Height = new GridLength(rowHeight) });
+            int index = 0;
+            foreach (var app in layout.DisplayOrder(group))
             {
-                var logo = new Image { Width = 48, Height = 48 };
+                var cell = layout.Cell(index++);
+                var logo = new Image { Width = cell.Pixels, Height = cell.Pixels };
+                RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
                 var tile = new StackPanel();
                 tile.Children.Add(logo);
                 string name = EntryName(app);
@@ -183,7 +198,11 @@ namespace NexusDock.Views
                 }
                 var button = Ui.Button("");
                 button.Content = tile;
-                button.Height = rowHeight - 12;
+                Grid.SetColumn(button, cell.Column);
+                Grid.SetRow(button, cell.Row);
+                Grid.SetColumnSpan(button, cell.ColumnSpan);
+                Grid.SetRowSpan(button, cell.RowSpan);
+                button.Height = cell.RowSpan * rowHeight - 12;
                 button.Margin = new Thickness(6);
                 button.Padding = new Thickness(7, 4, 7, 4);
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -212,9 +231,9 @@ namespace NexusDock.Views
                     if (logo.Source == null)
                     {
                         var initial = LiveText(string.IsNullOrWhiteSpace(name) ? "?" :
-                            System.Globalization.StringInfo.GetNextTextElement(name), 28);
+                            System.Globalization.StringInfo.GetNextTextElement(name), cell.Pixels * .58);
                         initial.TextAlignment = TextAlignment.Center;
-                        initial.Height = 48;
+                        initial.Height = cell.Pixels;
                         tile.Children.Remove(logo);
                         tile.Children.Insert(0, initial);
                     }
@@ -225,8 +244,9 @@ namespace NexusDock.Views
             {
                 panel.Children.Add(new ScrollViewer
                 {
-                    Content = tiles, MaxHeight = 2 * rowHeight, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(-6, 0, -6, 10)
+                    Content = tiles, MaxHeight = viewportHeight,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(-6, 0, -6, 10)
                 });
             }
             if (group.ShowLiveGauges)

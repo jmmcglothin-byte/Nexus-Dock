@@ -15,6 +15,18 @@ namespace NexusDock.Models
         public string Id { get; set; } = System.Guid.NewGuid().ToString("N");
         public string Name { get; set; } = "New list";
         public string Glyph { get; set; } = "";
+        public bool HighlightPrimary { get; set; } = true;
+        public bool UseGlobalIconScale { get; set; } = true;
+        // Null until the first override, so unlocking starts at the current global size.
+        public int? ManualIconScale { get; set; }
+        public int EffectiveIconScale(Settings settings) => PopoutLayout.ClampScale(
+            UseGlobalIconScale ? settings.PopoutIconScale : ManualIconScale ?? settings.PopoutIconScale);
+        public void SetGlobalScaling(bool follow, Settings settings)
+        {
+            if (!follow) ManualIconScale ??= settings.PopoutIconScale;
+            UseGlobalIconScale = follow;
+        }
+
         public bool ShowTileNames { get; set; } = true;
         public bool ShowLiveGauges { get; set; }
         public bool SyncLaunchColor { get; set; }
@@ -38,6 +50,47 @@ namespace NexusDock.Models
         // Context-aware dock: show this list while one of its apps (or a trigger app) is in front.
         public bool AutoContext { get; set; } = true;
         public List<string> TriggerApps { get; set; } = new List<string>(); // exe file names, e.g. "chrome.exe"
+    }
+
+    /// <summary>Popout tile positions and icon sizes in device-independent pixels.</summary>
+    public readonly struct PopoutLayout
+    {
+        public const int MinScale = 50, MaxScale = 150;
+        public static int ClampScale(int percent) => Math.Clamp(percent, MinScale, MaxScale);
+        public static int BaseSize(int percent) => (int)Math.Round(48 * ClampScale(percent) / 100.0);
+        public readonly int Size, Columns, Rows;
+        public readonly bool Highlight;
+        private readonly int _count;
+
+        public PopoutLayout(AppList group, Settings settings)
+        {
+            _count = group.Apps.Count;
+            Size = BaseSize(group.EffectiveIconScale(settings));
+            Highlight = group.HighlightPrimary && _count > 1;
+            Columns = Highlight ? (_count <= 3 ? 3 : 4) :
+                _count switch { 0 or 1 => 1, 2 or 4 => 2, 3 or 5 or 6 => 3, _ => 4 };
+            Rows = Highlight ? 2 + (Math.Max(0, _count - 1 - 2 * (Columns - 2)) + Columns - 1) / Columns
+                : (_count + Columns - 1) / Columns;
+        }
+
+        // Highlighted groups present the primary first without reordering saved apps.
+        public IEnumerable<AppEntry> DisplayOrder(AppList group)
+        {
+            var first = Highlight ? group.Primary() : null;
+            if (first != null) yield return first;
+            foreach (var app in group.Apps)
+                if (app != first) yield return app;
+        }
+
+        public (int Row, int Column, int RowSpan, int ColumnSpan, int Pixels) Cell(int index)
+        {
+            if (!Highlight) return (index / Columns, index % Columns, 1, 1, Size);
+            if (index == 0) return (0, 0, 2, 2, Size * 2);
+            int n = index - 1, beside = 2 * (Columns - 2);
+            if (n < beside) return (n % 2, 2 + n / 2, _count == 2 ? 2 : 1, 1, Size);
+            n -= beside;
+            return (2 + n / Columns, n % Columns, 1, 1, Size);
+        }
     }
 
     /// <summary>A dock panel: the main dock or a floating one, holding modules in order.</summary>
@@ -82,6 +135,7 @@ namespace NexusDock.Models
         public string AccentColor { get; set; } = "#FFD60A";
         public bool UseWallpaperColors { get; set; } = false;
         public double Tint { get; set; } = 0.30;          // 0.05 .. 0.85, darkness of the glass
+        public int PopoutIconScale { get; set; } = 100;
         public int LiveDockIconSize { get; set; } = 24;
         public bool MatchPinnedIconSize { get; set; }
         public double IconSize { get; set; } = 44;        // 32 .. 64

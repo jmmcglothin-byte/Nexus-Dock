@@ -97,6 +97,7 @@ namespace NexusDock.Services
             s.TopOrder ??= new System.Collections.Generic.List<string>();
             foreach (var l in s.Lists)
             {
+                if (l.ManualIconScale is int scale) l.ManualIconScale = PopoutLayout.ClampScale(scale);
                 l.Apps ??= new System.Collections.Generic.List<AppEntry>();
                 l.TriggerApps ??= new System.Collections.Generic.List<string>();
             }
@@ -105,6 +106,7 @@ namespace NexusDock.Services
             MigrateModuleSwitches(s);
             NormalizeLayout(s);
             s.Tint = Math.Clamp(s.Tint, 0.05, 0.85);
+            s.PopoutIconScale = PopoutLayout.ClampScale(s.PopoutIconScale);
             s.LiveDockIconSize = Math.Clamp(s.LiveDockIconSize, 24, 96);
             s.IconSize = Math.Clamp(s.IconSize, 32, 64);
             if (s.ActiveList != Settings.TopListId && !s.Lists.Exists(l => l.Id == s.ActiveList))
