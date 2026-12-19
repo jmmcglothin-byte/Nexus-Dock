@@ -120,7 +120,7 @@ namespace NexusDock.Views
             ("Studio", "Themes & presets", "\uE771"),
             ("Appearance", "Lighting & colors", "\uE790"),
             ("#", "Behavior", ""),
-            ("Apps", "Apps & lists", "\uE71D"),
+            ("Apps", "Apps & LiveDocks", "\uE71D"),
             ("Tools", "Tools & launch", "\uE90F"),
             ("Gauges", "Gauges & alerts", "\uE9D9"),
             ("Game", "Game mode", "\uE7FC"),
@@ -141,6 +141,7 @@ namespace NexusDock.Views
                 _ => key
             };
             if (key != "Welcome" && !PageList.Any(p => p.key == key)) return;
+            if (_editingGroup != groupId) _iconExpanded = false;
             _editingGroup = groupId;
             _page = key;
             (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop();
@@ -162,6 +163,7 @@ namespace NexusDock.Views
         private void Build()
         {
             _rules = RuleState();
+            _sharedScene = null;
             _sensorStatus = _srgbStatus = null;
             BuildNav();
             Preview();
@@ -363,7 +365,7 @@ namespace NexusDock.Views
             int floating = S.Panels.Count(p => !p.IsMain);
             int main = S.Panels.First(p => p.IsMain).Modules.Count;
             Hint($"{main} modules on the main dock   ·   {floating} floating panels   ·   {S.HiddenModules.Count} hidden");
-            Actions(("Manage modules", () => ShowPage("Modules")), ("Edit layout", () => _dock.SetEditMode(true)));
+            Actions(("Arrange or hide modules", () => ShowPage("Modules")));
             SubSection("Main dock");
             Group(MainEmpty, EmptyReason, () =>
             {
@@ -403,8 +405,8 @@ namespace NexusDock.Views
         {
             SubSection("Window behavior");
             Toggle("Always on top", S.DockOnTop, v => { S.DockOnTop = v; Changed(); Rebuild(); },
-                S.DockOnTop ? "Game mode can hide the dock in full screen." : "Other windows can cover the dock.");
-            Locked(Toggle("Bring forward during Alt+Tab", S.ShowOnAltTab, v => { S.ShowOnAltTab = v; Changed(); }),
+                S.DockOnTop ? "Full-screen detection in Game mode can hide the dock." : "Other windows can cover the dock.");
+            Locked(Toggle("Show dock during Alt+Tab", S.ShowOnAltTab, v => { S.ShowOnAltTab = v; Changed(); }),
                 S.DockOnTop && !S.GameModeEnabled, "Always on top is on and Game mode detection is off. The dock already stays in front.");
         }
 
@@ -416,7 +418,7 @@ namespace NexusDock.Views
             string style = BodySync ? "Frosted" : S.DockStyle;
             Locked(Pills("Dock style", new[] { "Glass", "Frosted", "Flat" }, style,
                 v => { S.DockStyle = v; Changed(); Rebuild(); }), BodySync,
-                "SignalRGB controls the body and requires Frosted. Select Border or Neither to choose another style.");
+                "SignalRGB controls the body and requires Frosted. Select Outside border or Neither to choose another style.");
             if (style == "Frosted")
             {
                 SliderRow("Color strength", 10, 90, Math.Round(S.FrostStrength * 100), v => $"{v:0}%", v => { S.FrostStrength = v / 100; _dock.SaveSettings(); });
@@ -431,23 +433,25 @@ namespace NexusDock.Views
             Group(S.UseWallpaperColors, "Turn off Use wallpaper colors to choose the palette.", () =>
             {
                 ColorRow("Primary", () => S.PrimaryColor, v => { S.PrimaryColor = v; Changed(); });
-                ColorRow("Accent", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
+                ColorRow("Accent (secondary)", () => S.AccentColor, v => { S.AccentColor = v; Changed(); });
             });
             SubSection("Border and motion");
             bool localBody = style == "Frosted" && !(BodySync && _dock.SignalRgbStreaming);
             bool synced = EdgeSync && _dock.SignalRgbStreaming;
             Group(Flat, "Flat style has no border or motion. Choose Glass or Frosted.", () =>
             {
-                Locked(Pills("Border effect", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode,
+                Locked(Pills(synced && localBody ? "Fallback border effect" : "Border effect", new[] { "Off", "Solid", "Comet", "Flow", "Rainbow" }, S.NeonMode,
                     v => { S.NeonMode = v; Changed(); Rebuild(); }), synced && !localBody,
-                    "SignalRGB controls the border. Change SignalRGB zones to Body or Neither.");
+                    "SignalRGB controls the border. Set SignalRGB zones to Whole body or Neither.");
                 Locked(SliderRow("Glow strength", 0, 100, Math.Round(S.NeonGlow * 100), v => $"{v:0}%", v => { S.NeonGlow = v / 100; Changed(); }),
                     !Flat && !BorderOn, "Select a border effect to enable glow.");
                 bool moving = localBody || (!synced && S.NeonMode is "Comet" or "Flow" or "Rainbow");
                 Locked(SliderRow("Animation speed", 1, 10, Math.Round(S.NeonSpeed / .3), v => $"{v:0}", v => { S.NeonSpeed = v * .3; Changed(); }),
                     !Flat && !moving, synced ? "SignalRGB controls animation speed." : "Border effect is " + S.NeonMode + ". Choose a moving effect.");
             });
-            if (localBody) Hint("Animation speed also controls Frosted glass. Rainbow changes the body colors even when SignalRGB controls only the border.");
+            if (localBody) Hint(synced
+                ? "SignalRGB lights the border until it disconnects. Rainbow also changes the frosted body now. Other choices use the palette."
+                : "Animation speed also controls frosted glass. Rainbow changes its colors.");
             if (EdgeSync && !synced) Hint("SignalRGB is waiting for a scene. Local effects apply until it connects.");
             if (S.SignalRgbEnabled) Effects();
         }
@@ -459,7 +463,7 @@ namespace NexusDock.Views
                 "Turn this on, then use \"Add or update in SignalRGB\" once. The dock then appears under Devices in SignalRGB.");
             _srgbStatus = Hint("");
             RefreshStatus();
-            if (!S.SignalRgbEnabled) { Hint("Enable SignalRGB control to configure zones and effects."); return; }
+            if (!S.SignalRgbEnabled) return;
             var install = Ui.Button("Add or update in SignalRGB");
             install.HorizontalAlignment = HorizontalAlignment.Left;
             install.Click += (s, e) =>
@@ -487,16 +491,17 @@ namespace NexusDock.Views
                 !VisibleModule(ModuleIds.Gauges), "Show Gauges in Modules to light the rings.");
         }
 
+        private Grid _sharedScene;
         private void Effects()
         {
-            SubSection("SignalRGB effects");
-            Hint("Type an effect name or pick one from SignalRGB Pro. Leave blank to skip.");
-            var game = EffectRow("While gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); });
+            SubSection("Shared SignalRGB scenes");
+            Hint("Alerts take priority over LiveDock scenes, then game mode. Type a scene name or pick one with SignalRGB Pro.");
+            var game = EffectRow("While gaming", S.GameEffect, v => { S.GameEffect = v; _dock.SaveSettings(); _dock.SyncEffects(); });
             Locked(game, !S.GameModeEnabled, "Enable full-screen detection in Game mode.");
-            var alert = EffectRow("During alerts", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
+            var alert = EffectRow("During alerts", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); _dock.SyncEffects(); });
             Locked(alert, !S.AlertsEnabled, "Enable Alerts in Gauges & alerts.");
-            EffectRow("Default scene", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-            Hint("Shared by all LiveDocks. When the primary app exits, this scene takes priority. Leave blank to restore the previous scene when SignalRGB can report it.");
+            _sharedScene = EffectRow("Default scene (all docks)", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); _dock.SyncEffects(); });
+            Hint("After the primary app exits, return to this scene when no other override is active. Leave blank to restore the previous scene if available.");
         }
 
         private void PageGauges()
@@ -505,14 +510,9 @@ namespace NexusDock.Views
             if (!VisibleModule(ModuleIds.Gauges)) Hint("Gauges are hidden in Modules. Alerts can still run in the background.");
 
             bool needsPawn = !SensorHost.PawnIoInstalled() || _dock.LastSensors?.CpuNeedsPawnIo == true;
-            if (needsPawn)
-            {
-                var note = Hint("⚠ The CPU temperature isn't reading yet: it needs the free PawnIO driver. Install it under Sensors below.");
-                note.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10));
-            }
 
             Toggle("Alerts", S.AlertsEnabled, v => { S.AlertsEnabled = v; Changed(); Rebuild(); },
-                "Notify after five consecutive readings over a limit.");
+                "Notify after five consecutive readings at or above a limit. Repeat notifications are at least two minutes apart.");
             SubSection("Gauge and alert limits");
             bool colors = VisibleModule(ModuleIds.Gauges) && !(S.SignalRgbEnabled && S.ZoneRings && _dock.SignalRgbStreaming);
             if (colors && !S.AlertsEnabled) Hint("Alerts are off. The limits still set the warning colors on the gauges.");
@@ -527,14 +527,17 @@ namespace NexusDock.Views
             });
             SubSection("Sensors");
             _sensorStatus = Hint(_dock.SensorStatus);
-            Hint("CPU and GPU temperatures need admin rights, so a small helper runs elevated. Approve it once here and Windows won't ask again.");
-            var taskButton = Ui.Button(StartupService.SensorTaskExists() ? "Admin prompt skipped at startup ✓" : "Skip the admin prompt at startup");
+            Hint("Temperature readings use an administrator helper. You can authorize it to start automatically.");
+            bool authorized = StartupService.SensorTaskExists();
+            var taskButton = Ui.Button(authorized ? "Already authorized at startup ✓" : "Authorize sensor helper at startup");
+            if (authorized) Dim(taskButton, "The helper is already authorized to start automatically.");
             taskButton.HorizontalAlignment = HorizontalAlignment.Left;
             taskButton.Click += (s, e) =>
             {
                 if (StartupService.RequestSensorTask())
                 {
-                    taskButton.Content = "Admin prompt skipped at startup ✓";
+                    taskButton.Content = "Sensor helper authorized ✓";
+                    Dim(taskButton, "The helper is already authorized to start automatically.");
                     SensorClient.LaunchHelper();
                 }
                 else taskButton.Content = "Couldn't set that up. Try again?";
@@ -542,9 +545,9 @@ namespace NexusDock.Views
             _root.Children.Add(taskButton);
 
             // CPU temperatures now go through the PawnIO driver (Windows blocks the old one).
-            if (!SensorHost.PawnIoInstalled() || _dock.LastSensors?.CpuNeedsPawnIo == true)
+            if (needsPawn)
             {
-                Hint("CPU temperature needs PawnIO, a free signed driver that LibreHardwareMonitor (which the dock uses for temperatures) now reads the CPU through. Windows Defender blocks the driver it used before. GPU and RAM readings don't need it.");
+                Hint("CPU temperature needs the PawnIO driver. GPU and RAM readings work without it.");
                 var pawn = Ui.Button("Install PawnIO");
                 pawn.HorizontalAlignment = HorizontalAlignment.Left;
                 pawn.Click += async (s, e) =>
@@ -580,12 +583,32 @@ namespace NexusDock.Views
                 }
                 _editingGroup = null;
             }
-            Section("Apps & lists");
+            Section("Apps & LiveDocks");
+            SubSection("Your LiveDocks");
+            Hint("Each named list is a LiveDock. Edit opens the same settings as the gear on its popout.");
+            foreach (var list in S.Lists)
+            {
+                var edit = Ui.Button("Edit…");
+                System.Windows.Automation.AutomationProperties.SetName(edit, "Edit " + list.Name);
+                edit.Click += (_, _) => EditGroup(list.Id);
+                string primary = list.Primary()?.Name;
+                LabeledRow(list.Name, edit, list.Apps.Count == 0 ? "Empty" :
+                    $"{list.Apps.Count} {(list.Apps.Count == 1 ? "app" : "apps")}" +
+                    (string.IsNullOrWhiteSpace(primary) ? "" : "   ·   Primary app — " + primary));
+            }
+            Actions(("+ New LiveDock", () =>
+            {
+                var created = new AppList { Name = "List " + (S.Lists.Count + 1) };
+                S.Lists.Add(created);
+                Changed(true);
+                EditGroup(created.Id);
+            }), ("Manage modules", () => ShowPage("Modules")));
+            Hint("Middle-click a list tab to launch every app, even with popouts off.");
+            SubSection("List tabs and popouts");
             bool apps = VisibleModule(ModuleIds.Apps), running = VisibleModule(ModuleIds.Running);
             bool lists = apps || VisibleModule(ModuleIds.Tabs);
-            Actions(("Manage visible modules", () => ShowPage("Modules")));
-            Locked(Toggle("Open LiveDock panels", S.LiveDock, v => { S.LiveDock = v; Changed(true); },
-                "Click a named list tab to open its apps, launch controls and gauges."),
+            Locked(Toggle("Open popouts from list tabs", S.LiveDock, v => { S.LiveDock = v; Changed(true); Rebuild(); },
+                "When off, clicking a tab only switches the pinned apps."),
                 !VisibleModule(ModuleIds.Tabs), "Show List tabs in Modules to open LiveDock panels.");
             SubSection("App icons");
             bool tabs = VisibleModule(ModuleIds.Tabs);
@@ -597,51 +620,43 @@ namespace NexusDock.Views
                 Toggle("Match pinned icon size", S.MatchPinnedIconSize,
                     v => { S.MatchPinnedIconSize = v; Changed(); Rebuild(); },
                     "Use the pinned app size for all group tabs.");
-                var size = SliderRow("LiveDock icon size", 24, 96, S.LiveDockIconSize, v => $"{v:0} px",
+                var size = SliderRow("List tab icon size", 24, 96, S.LiveDockIconSize, v => $"{v:0} px",
                     v => { S.LiveDockIconSize = (int)Math.Round(v); Changed(); });
                 Locked(size, tabs && S.MatchPinnedIconSize,
                     "Match pinned icon size is on. Turn it off to use the saved size shown here.");
             });
-            Locked(Toggle("Show app names", S.ShowLabels, v => { S.ShowLabels = v; Changed(); }),
+            Locked(Toggle("Show names under pinned apps", S.ShowLabels, v => { S.ShowLabels = v; Changed(); }),
                 !apps, "Show Apps in Modules to display pinned app names.");
             Locked(Toggle("Animate icons on hover", S.AnimateIcons, v => { S.AnimateIcons = v; _dock.SaveSettings(); }),
-                (!apps && !running) || !SystemParameters.ClientAreaAnimation,
-                !SystemParameters.ClientAreaAnimation ? "Enable Animation effects in Windows accessibility settings." : "Show Apps or Running apps in Modules.");
+                (!apps && !running && !(tabs && S.LiveDock)) || !SystemParameters.ClientAreaAnimation,
+                !SystemParameters.ClientAreaAnimation ? "Enable Animation effects in Windows accessibility settings." : "Show Apps or Running apps in Modules, or enable list tab popouts.");
             Locked(Toggle("Window previews on hover", S.ShowWindowPreviews, v => { S.ShowWindowPreviews = v; Changed(); }),
                 !apps && !running, "Show Apps or Running apps in Modules.");
             Locked(Toggle("Include background apps", S.RunningShowBackground, v => { S.RunningShowBackground = v; Changed(); }),
                 !running, "Show Running apps in Modules to include tray apps.");
-            SubSection("App groups");
-            Locked(Toggle("Context-aware dock", S.ContextAware, v => { S.ContextAware = v; Changed(); Rebuild(); },
-                "Switch lists when an app gains focus. Select a tab to override."), !lists, "Show Apps or List tabs in Modules.");
-            Group(!lists, "Show Apps or List tabs in Modules to use Top used.", () =>
+            SubSection("Automatic switching");
+            Locked(Toggle("Switch lists on app focus", S.ContextAware, v => { S.ContextAware = v; Changed(); Rebuild(); },
+                "Choose which apps trigger a switch in each LiveDock. Scheduled switches work independently."), !lists, "Show Apps or List tabs in Modules.");
+            SubSection("Top used");
+            Group(!apps, "Show Apps in Modules to display frequently used apps.", () =>
             {
-                SliderRow("Top used shows", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
+                SliderRow("Number of apps", 4, 16, S.TopCount, v => $"{v:0} apps", v => { S.TopCount = (int)Math.Round(v); Changed(true); });
                 if (S.TopOrder.Count > 0)
                 {
-                    var resort = Ui.Button("Sort Top used by use again (forget the order I dragged)");
+                    var resort = Ui.Button("Reset manual order to most used");
                     resort.HorizontalAlignment = HorizontalAlignment.Left;
                     resort.Click += (s, e) => { S.TopOrder.Clear(); Changed(true); Rebuild(); };
                     _root.Children.Add(resort);
                 }
                 if (S.HiddenFromTop.Count > 0)
                 {
-                    var unhide = Ui.Button($"Show {S.HiddenFromTop.Count} removed app(s) in Top used again");
+                    var unhide = Ui.Button($"Restore hidden apps ({S.HiddenFromTop.Count})");
                     unhide.HorizontalAlignment = HorizontalAlignment.Left;
                     unhide.Click += (s, e) => { S.HiddenFromTop.Clear(); Changed(true); Rebuild(); };
                     _root.Children.Add(unhide);
                 }
             });
-            SubSection("Your lists");
-            foreach (var list in S.Lists.ToList()) ListEditor(list);
-            var add = Ui.Button("+ New LiveDock");
-            add.HorizontalAlignment = HorizontalAlignment.Left;
-            add.Click += (s, e) => { var created = new AppList { Name = "List " + (S.Lists.Count + 1) }; S.Lists.Add(created); _expanded.Add(created.Id); Changed(true); Rebuild(); };
-            _root.Children.Add(add);
-            Hint("Tip: drag .exe files or shortcuts onto the dock to pin them. Middle-click a list's tab to open all of its apps.");
         }
-
-
 
         private void PageTools()
         {
@@ -651,18 +666,21 @@ namespace NexusDock.Views
             {
                 void Tool(string label, bool value, Action<bool> set, string hint = null) =>
                     Toggle(label, value, v => { set(v); Changed(); Rebuild(); }, hint);
-                void Launch(string tool, bool enabled, string current, Action<string> set) =>
-                    Locked(Pills(tool + " opens", new[] { "Ask", "Normal", "Admin" }, current,
-                        v => { set(v); Changed(); }, v => v == "Admin" ? "Administrator" : v), !hidden && !enabled, "Turn on " + tool + " above to choose how it opens.");
-                SubSection("Launch permissions");
-                Hint("Ask lets you choose each time. Windows handles administrator approval.");
-                Tool("Command Prompt", S.ShowCmd, v => S.ShowCmd = v);
-                Launch("Command Prompt", S.ShowCmd, S.CmdOpenAs, v => S.CmdOpenAs = v);
-                Tool("PowerShell", S.ShowPowerShell, v => S.ShowPowerShell = v,
-                    S.ShowPowerShell ? "Uses PowerShell 7 if it's installed, otherwise the Windows PowerShell built into Windows." : null);
-                Launch("PowerShell", S.ShowPowerShell, S.PowerShellOpenAs, v => S.PowerShellOpenAs = v);
-                Tool("Task Manager", S.ShowTaskManager, v => S.ShowTaskManager = v);
-                Launch("Task Manager", S.ShowTaskManager, S.TaskManagerOpenAs, v => S.TaskManagerOpenAs = v);
+                void Launch(string tool, bool enabled, string current, Action<bool> show, Action<string> set)
+                {
+                    Pills(tool, new[] { "Hidden", "Ask", "Normal", "Admin" }, enabled ? current : "Hidden", choice =>
+                    {
+                        show(choice != "Hidden");
+                        if (choice != "Hidden") set(choice);
+                        Changed();
+                    });
+                }
+                SubSection("Power tools");
+                Hint("Hidden removes the shortcut. Ask lets you choose each time. Admin requests administrator access through Windows.");
+                Launch("Command Prompt", S.ShowCmd, S.CmdOpenAs, v => S.ShowCmd = v, v => S.CmdOpenAs = v);
+                Launch("PowerShell", S.ShowPowerShell, S.PowerShellOpenAs, v => S.ShowPowerShell = v, v => S.PowerShellOpenAs = v);
+                Launch("Task Manager", S.ShowTaskManager, S.TaskManagerOpenAs, v => S.ShowTaskManager = v, v => S.TaskManagerOpenAs = v);
+                Hint("PowerShell uses version 7 when installed, otherwise Windows PowerShell.");
                 SubSection("Shortcuts");
                 Tool("File Explorer", S.ShowExplorer, v => S.ShowExplorer = v);
                 Tool("PC care", S.ShowPcCare, v => S.ShowPcCare = v);
@@ -673,37 +691,38 @@ namespace NexusDock.Views
                     "Shut down, restart and sign out always ask you to confirm first.");
             });
             if (hidden) Hint("Settings stays available from the system tray.");
-            Actions(("Manage Tools and Start", () => ShowPage("Modules")));
+            Actions(("Manage modules", () => ShowPage("Modules")));
         }
 
         private void PageTaskbar()
         {
             SubSection("Windows taskbar");
 
-            UIElement keep = null;
-            Toggle("Auto-hide taskbar", S.AutoHideTaskbar, v =>
-            {
-                S.AutoHideTaskbar = v;
-                Changed();
-                Rebuild();
-            });
-            keep = Toggle("Keep it hidden", S.KeepTaskbarHidden, v => { S.KeepTaskbarHidden = v; Changed(); },
-                "Stops it sliding up by accident. Ctrl+Alt+T to peek; the Windows key still opens Start.");
-            Locked(keep, !S.AutoHideTaskbar, "Turn on Auto-hide taskbar to keep it hidden.");
-            Hint("Your original taskbar setting comes back when you quit the dock, even after a crash.");
+            Pills("Taskbar behavior", new[] { "Windows", "Auto-hide", "Keep hidden" },
+                !S.AutoHideTaskbar ? "Windows" : S.KeepTaskbarHidden ? "Keep hidden" : "Auto-hide", choice =>
+                {
+                    S.AutoHideTaskbar = choice != "Windows";
+                    S.KeepTaskbarHidden = choice == "Keep hidden";
+                    Changed();
+                    Rebuild();
+                });
+            Hint(!S.AutoHideTaskbar ? "Windows controls the taskbar." : S.KeepTaskbarHidden
+                ? "Move the pointer to the edge without revealing the taskbar. Press Ctrl+Alt+T to peek."
+                : "Move the pointer to the screen edge to reveal the taskbar.");
+            Hint("Quitting SpectraDock restores the original taskbar setting.");
         }
 
         private void PageGame()
         {
             Section("Game mode");
             Toggle("Full-screen detection", S.GameModeEnabled, v => { S.GameModeEnabled = v; Changed(); Rebuild(); },
-                S.DockOnTop ? "Hide the dock when a full-screen app is in front." : "Always on top is off. The dock stays behind the game.");
-            Locked(Toggle("Temperature overlay", S.GameOverlay, v => { S.GameOverlay = v; Changed(); Rebuild(); },
-                "Visible over borderless games. Exclusive full screen can cover it."),
+                S.DockOnTop ? "Hide the dock while a full-screen app is in front. Alt+Tab behavior is under Position & windows." : "The dock stays behind the game. Detection still enables the overlay and game scene.");
+            Locked(Toggle("Hardware overlay", S.GameOverlay, v => { S.GameOverlay = v; Changed(); Rebuild(); },
+                "Show CPU and GPU temperatures and RAM usage over borderless games. Exclusive full screen can cover it."),
                 !S.GameModeEnabled, "Turn on Full-screen detection to use the overlay.");
             Locked(Pills("Overlay corner", new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" }, S.OverlayCorner,
                 v => { S.OverlayCorner = v; Changed(); }, v => v.Replace("Top", "Top ").Replace("Bottom", "Bottom ").ToLower().Trim()),
-                !S.GameModeEnabled || !S.GameOverlay, !S.GameModeEnabled ? "Full-screen detection is off." : "Turn on Temperature overlay to choose its corner.");
+                !S.GameModeEnabled || !S.GameOverlay, !S.GameModeEnabled ? "Full-screen detection is off." : "Turn on Hardware overlay to choose its corner.");
             Actions(("Window behavior", () => ShowPage("Layout")), ("Lighting & colors", () => ShowPage("Appearance")));
         }
 
@@ -711,7 +730,7 @@ namespace NexusDock.Views
         {
             Section("PC care");
 
-            Hint("Safe cleanup tools. There's deliberately no registry cleaner: Microsoft doesn't support them, and they can break Windows for no real speed gain.");
+            Hint("Review files before cleanup, manage Windows startup apps or run Windows repair tools.");
             var care = new WrapPanel();
             var junk = Ui.Button("Clean junk files…");
             junk.Click += (s, e) => new JunkWindow { Owner = this }.Show();
@@ -729,7 +748,7 @@ namespace NexusDock.Views
             care.Children.Add(startup);
             care.Children.Add(repair);
             _root.Children.Add(care);
-            Toggle("After uninstalling from the dock, look for leftover folders", S.ScanLeftovers, v => { S.ScanLeftovers = v; _dock.SaveSettings(); },
+            Toggle("Check for leftover folders after uninstalling", S.ScanLeftovers, v => { S.ScanLeftovers = v; _dock.SaveSettings(); },
                 "You approve every folder, and removed ones go to the Recycle Bin.");
         }
 
@@ -752,18 +771,19 @@ namespace NexusDock.Views
                 Margin = new Thickness(0, 0, 0, 8),
                 TextWrapping = TextWrapping.Wrap
             });
-            Toggle("Check for updates automatically", S.AutoUpdateCheck, v => { S.AutoUpdateCheck = v; Changed(); },
-                "Checks GitHub shortly after the dock starts and every 6 hours. Nothing is downloaded until you say so.");
+            Locked(Toggle("Check for updates automatically", S.AutoUpdateCheck, v => { S.AutoUpdateCheck = v; Changed(); },
+                "Checks GitHub shortly after the dock starts and every 6 hours. Nothing is downloaded until you say so."), UpdateService.CurrentBuild == 0, "Automatic updates require a published build.");
             var row = new WrapPanel();
             var check = Ui.Button("Check now");
             check.Click += async (s, e) => { check.IsEnabled = false; check.Content = "Checking…"; await _dock.CheckForUpdatesAsync(true); check.Content = "Check now"; check.IsEnabled = true; };
             var page = Ui.Button("All releases on GitHub");
             page.Click += (s, e) => Process.Start(new ProcessStartInfo(UpdateService.ReleasesPage) { UseShellExecute = true });
-            row.Children.Add(check); row.Children.Add(page);
+            if (UpdateService.CurrentBuild > 0) row.Children.Add(check);
+            row.Children.Add(page);
             _root.Children.Add(row);
             if (S.SkippedBuild > 0)
             {
-                var unskip = Ui.Button("Offer the update you skipped again");
+                var unskip = Ui.Button("Restore skipped update");
                 unskip.HorizontalAlignment = HorizontalAlignment.Left;
                 unskip.Click += (s, e) => { S.SkippedBuild = 0; Changed(); Rebuild(); };
                 _root.Children.Add(unskip);
@@ -789,14 +809,15 @@ namespace NexusDock.Views
             }
 
             SubSection("Backup and troubleshooting");
+            Hint("A personal backup includes app lists and local settings. To share only appearance or layout, use Themes & presets.");
             var buttons = new WrapPanel();
-            var export = Ui.Button("Export settings…");
+            var export = Ui.Button("Save full backup…");
             export.Click += (s, e) =>
             {
                 var dlg = new Microsoft.Win32.SaveFileDialog { FileName = "SpectraDock-backup.json", Filter = "SpectraDock backup|*.json" };
                 if (dlg.ShowDialog(this) == true) { SettingsStore.Export(S, dlg.FileName); export.Content = "Exported ✓"; }
             };
-            var import = Ui.Button("Import settings…");
+            var import = Ui.Button("Restore backup…");
             import.Click += (s, e) =>
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "SpectraDock backup|*.json" };
@@ -806,8 +827,14 @@ namespace NexusDock.Views
                     string json = System.IO.File.ReadAllText(dlg.FileName);
                     using var backup = System.Text.Json.JsonDocument.Parse(json);
                     if (backup.RootElement.TryGetProperty("Format", out _))
-                        throw new System.IO.InvalidDataException("Open shared presets in Themes and layouts.");
-                    _dock.ReplaceSettings(SettingsStore.Import(dlg.FileName));
+                        throw new System.IO.InvalidDataException("Open shared presets in Themes & presets.");
+                    if (!backup.RootElement.TryGetProperty(nameof(Settings.Lists), out _) &&
+                        !backup.RootElement.TryGetProperty(nameof(Settings.PrimaryColor), out _))
+                        throw new System.IO.InvalidDataException("Choose a SpectraDock settings backup.");
+                    var restored = SettingsStore.Import(dlg.FileName);
+                    if (MessageBox.Show(this, "Replace your current settings, app lists and layout with this backup?",
+                        "Restore backup", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                    _dock.ReplaceSettings(restored);
                     _undo = null;
                     Rebuild();
                 }
@@ -827,8 +854,8 @@ namespace NexusDock.Views
         {
             if (_sensorStatus != null) _sensorStatus.Text = "Sensors: " + _dock.SensorStatus;
             if (_srgbStatus == null) return;
-            if (!S.SignalRgbEnabled) { _srgbStatus.Text = "● Off: the dock uses its own colors"; _srgbStatus.Foreground = Ui.Dim; }
-            else if (_dock.SignalRgbStreaming) { _srgbStatus.Text = "● Connected: SignalRGB is driving the dock" + (_dock.SignalRgbProtocol == 2 ? " (add-on 1.2.0 with the Glass zone)" : _dock.SignalRgbProtocol == 1 ? ". The add-on is an older version without the Glass zone: click \"Add or update in SignalRGB\"." : ""); _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)); }
+            if (!S.SignalRgbEnabled) { _srgbStatus.Text = "● Off — enable SignalRGB to configure zones and scenes"; _srgbStatus.Foreground = Ui.Dim; }
+            else if (_dock.SignalRgbStreaming) { _srgbStatus.Text = "● Connected to SignalRGB" + (_dock.SignalRgbProtocol == 2 ? " (add-on 1.2.0 with the Glass zone)" : _dock.SignalRgbProtocol == 1 ? ". The add-on is an older version without the Glass zone: click \"Add or update in SignalRGB\"." : ""); _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(46, 230, 201)); }
             else { _srgbStatus.Text = "● Waiting for SignalRGB. Add the add-on below if you have not yet, and check SpectraDock is enabled under Devices."; _srgbStatus.Foreground = new SolidColorBrush(Color.FromRgb(255, 214, 10)); }
         }
 
@@ -915,6 +942,7 @@ namespace NexusDock.Views
             {
                 var o = opt;
                 var b = Ui.Button(display?.Invoke(o) ?? o);
+                System.Windows.Automation.AutomationProperties.SetName(b, label + " — " + b.Content);
                 b.Padding = new Thickness(10, 3, 10, 3);
                 b.Margin = new Thickness(2);
                 b.Tag = o;
@@ -985,6 +1013,7 @@ namespace NexusDock.Views
         private Grid EffectRow(string label, string value, Action<string> onChange)
         {
             var box = DarkTextBox(value, 170);
+            System.Windows.Automation.AutomationProperties.SetName(box, label);
             string saved = box.Text.Trim();
             void Commit()
             {
@@ -1037,7 +1066,7 @@ namespace NexusDock.Views
             return LabeledRow(label, row);
         }
 
-        private readonly System.Collections.Generic.HashSet<string> _expanded = new();
+        private bool _iconExpanded;
         private FrameworkElement IconPicker(AppList list)
         {
             var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 6) };
@@ -1083,13 +1112,13 @@ namespace NexusDock.Views
                 });
                 if (list.Apps.Count == 0)
                 {
-                    const string reason = "Add an app below to use its icon.";
+                    const string reason = "Add an app above to use its icon.";
                     Dim(source, reason);
                     panel.Children.Add(Reason(reason));
                 }
                 if (appMode)
                 {
-                    panel.Children.Add(Reason("Using " + selected.Name + ". Choose Make primary beside another app below to switch icons."));
+                    panel.Children.Add(Reason("Using " + selected.Name + ". Choose Make primary beside another app above to switch icons."));
                     return;
                 }
 
@@ -1158,7 +1187,6 @@ namespace NexusDock.Views
 
         internal void EditGroup(string id)
         {
-            _expanded.Add(id);
             ShowPage("Apps", id);
         }
 
@@ -1176,12 +1204,7 @@ namespace NexusDock.Views
             var stack = new StackPanel();
             card.Child = stack;
 
-            // Name + delete
-            var head = new Grid();
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var listPanel = new Expander();
-            string Summary() => $"{list.Name}   ·   {list.Apps.Count} apps";
+            // Name and removal
             var name = DarkTextBox(list.Name, 220);
             name.MaxLength = 60;
             System.Windows.Automation.AutomationProperties.SetName(name, "LiveDock name");
@@ -1192,7 +1215,6 @@ namespace NexusDock.Views
                 string next = name.Text.Trim();
                 if (next.Length == 0 || next == list.Name) { name.Text = list.Name; return; }
                 list.Name = next;
-                listPanel.Header = Summary();
                 _dock.SaveSettings();
                 _dock.RebuildTabs();
             }
@@ -1203,158 +1225,27 @@ namespace NexusDock.Views
                 if (e.Key == Key.Enter) { SaveName(); e.Handled = true; }
                 if (e.Key == Key.Escape) { name.Text = list.Name; e.Handled = true; }
             };
-            var del = Ui.Button("Delete list", Ui.Danger, Ui.Danger);
+            var del = Ui.Button("Delete LiveDock", Ui.Danger, Ui.Danger);
             del.Padding = new Thickness(10, 3, 10, 3);
             del.Click += (s, e) =>
             {
-                if (MessageBox.Show(this, $"Delete the list \"{list.Name}\"? Your apps stay installed.", "SpectraDock",
+                if (MessageBox.Show(this, $"Delete the LiveDock \"{list.Name}\"? Your apps stay installed.", "SpectraDock",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 S.Lists.Remove(list);
                 if (S.ActiveList == list.Id) S.ActiveList = Settings.TopListId;
                 Changed(true);
-                Rebuild();
-            };
-            Grid.SetColumn(del, 1);
-            head.Children.Add(name);
-            head.Children.Add(del);
-            stack.Children.Add(head);
-
-            void Option(string text, bool value, Action<bool> set, string reason = null)
-            {
-                var control = Ui.Switch(value, enabled => { set(enabled); _dock.SaveSettings(); }, text);
-                control.HorizontalAlignment = HorizontalAlignment.Left;
-                control.Margin = new Thickness(0, 3, 0, 3);
-                stack.Children.Add(control);
-                if (reason == null) return;
-                Dim(control, reason);
-                stack.Children.Add(Reason(reason));
-            }
-            string inactive = !VisibleModule(ModuleIds.Tabs) ? "Show List tabs in Modules." :
-                !S.LiveDock ? "Enable Open LiveDock panels in Apps & lists." : null;
-            Option("Show application names", list.ShowTileNames, v => list.ShowTileNames = v, inactive);
-            Option("Show CPU, GPU and RAM gauges", list.ShowLiveGauges, v => list.ShowLiveGauges = v, inactive);
-            Option("Sync launch button color with SignalRGB", list.SyncLaunchColor, v => list.SyncLaunchColor = v,
-                inactive ?? (!S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : null));
-            Option("Launch all when I click the primary tile", list.LaunchAll, v => list.LaunchAll = v,
-                inactive ?? (list.Apps.Count < 2 ? "Add a second app to launch a group." : null));
-
-            var mode = Pills("SignalRGB on launch", new[] { "Global", "Keep", "Custom" },
-                list.EffectiveSceneMode(), choice =>
-                {
-                    list.SceneMode = choice;
-                    _dock.SaveSettings();
-                    _dock.SyncEffects();
-                    Rebuild();
-                }, choice => choice switch { "Keep" => "Keep current", "Custom" => "Use scene", _ => "Global" });
-            _root.Children.Remove(mode);
-            stack.Children.Add(mode);
-            var scene = EffectRow("Launch scene", list.Effect, value =>
-            {
-                list.Effect = value;
-                _dock.SaveSettings();
                 _dock.SyncEffects();
-            });
-            _root.Children.Remove(scene);
-            stack.Children.Add(scene);
-            if (!S.SignalRgbEnabled || list.Apps.Count == 0)
-            {
-                string reason = !S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : "Add an app below to assign a scene.";
-                Dim(mode, reason);
-                Dim(scene, reason);
-                stack.Children.Add(Reason(reason));
-            }
-            else if (list.EffectiveSceneMode() != "Custom")
-            {
-                string reason = list.EffectiveSceneMode() == "Keep"
-                    ? "Keep current preserves the active scene. Select Use scene to choose a different one."
-                    : "Global follows the general game and alert settings. Select Use scene to override game lighting.";
-                Dim(scene, reason);
-                stack.Children.Add(Reason(reason));
-            }
-            else stack.Children.Add(Reason("Enter an installed effect name or use Pick with SignalRGB Pro."));
-            if (_editingGroup == list.Id && S.SignalRgbEnabled)
-            {
-                var home = EffectRow("Default scene (all docks)", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-                _root.Children.Remove(home);
-                stack.Children.Add(home);
-                stack.Children.Add(Reason("Restored when the primary app exits. If blank, SpectraDock asks SignalRGB for the previous scene."));
-            }
-            stack.Children.Add(IconPicker(list));
-
-            // Profile hours
-            var prof = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
-            prof.Children.Add(new TextBlock { Text = "Switch to this list from", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
-            var from = DarkTextBox(list.ActiveFrom?.ToString() ?? "", 40);
-            from.Margin = new Thickness(6, 0, 6, 0);
-            prof.Children.Add(from);
-            prof.Children.Add(new TextBlock { Text = "to", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
-            var to = DarkTextBox(list.ActiveTo?.ToString() ?? "", 40);
-            to.Margin = new Thickness(6, 0, 6, 0);
-            prof.Children.Add(to);
-            prof.Children.Add(new TextBlock { Text = "(hours 0–23, blank = off)", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, FontSize = 11.5 });
-            void SaveHours()
-            {
-                list.ActiveFrom = int.TryParse(from.Text.Trim(), out int f) && f >= 0 && f <= 23 ? f : (int?)null;
-                list.ActiveTo = int.TryParse(to.Text.Trim(), out int t) && t >= 0 && t <= 23 ? t : (int?)null;
-                from.Text = list.ActiveFrom?.ToString() ?? "";
-                to.Text = list.ActiveTo?.ToString() ?? "";
-                _dock.SaveSettings();
-            }
-            from.LostFocus += (s, e) => SaveHours();
-            to.LostFocus += (s, e) => SaveHours();
-            stack.Children.Add(prof);
-
-            // Context-aware switching for this list
-            var ctxRow = new Grid { Margin = new Thickness(0, 6, 0, 2) };
-            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ctxRow.Children.Add(new TextBlock { Text = "Show this list while its apps are in front", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            var ctxSwitch = Ui.Switch(list.AutoContext, v => { list.AutoContext = v; _dock.SaveSettings(); Rebuild(); });
-            Grid.SetColumn(ctxSwitch, 1);
-            ctxRow.Children.Add(ctxSwitch);
-            stack.Children.Add(ctxRow);
-
-            var trig = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
-            trig.Children.Add(new TextBlock { Text = "Also switch here for:", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-            foreach (var t in list.TriggerApps.ToList())
-            {
-                var trigger = t;
-                var chip = Ui.Button(System.IO.Path.GetFileNameWithoutExtension(trigger) + "  \u2715");
-                chip.Padding = new Thickness(8, 2, 8, 2);
-                chip.Margin = new Thickness(0, 2, 4, 2);
-                chip.ToolTip = "Remove " + trigger;
-                chip.Click += (s, e) => { list.TriggerApps.Remove(trigger); _dock.SaveSettings(); Rebuild(); };
-                trig.Children.Add(chip);
-            }
-            var addTrig = Ui.Button("+ App…");
-            addTrig.Padding = new Thickness(8, 2, 8, 2);
-            addTrig.Margin = new Thickness(0, 2, 4, 2);
-            addTrig.Click += (s, e) =>
-            {
-                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Apps and shortcuts|*.exe;*.lnk", DereferenceLinks = true, Multiselect = true };
-                if (dlg.ShowDialog(this) != true) return;
-                foreach (var f in dlg.FileNames)
-                {
-                    string exe = System.IO.Path.GetFileName(AppCatalog.ResolveTarget(f));
-                    if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !list.TriggerApps.Contains(exe, StringComparer.OrdinalIgnoreCase))
-                        list.TriggerApps.Add(exe);
-                }
-                _dock.SaveSettings();
-                Rebuild();
+                ShowPage("Apps");
             };
-            trig.Children.Add(addTrig);
-            stack.Children.Add(trig);
-            bool visibleLists = VisibleModule(ModuleIds.Apps) || VisibleModule(ModuleIds.Tabs);
-            if (!visibleLists || !S.ContextAware || !list.AutoContext)
-            {
-                string reason = !visibleLists ? "Show Apps or List tabs in Modules." :
-                    !S.ContextAware ? "Enable Context-aware dock under App groups." :
-                    "Turn on automatic switching for this list to add trigger apps.";
-                if (!visibleLists || !S.ContextAware) Dim(ctxRow, reason);
-                Dim(trig, reason);
-                stack.Children.Add(Reason(reason));
-            }
+            stack.Children.Add(name);
 
+            void Heading(string text) => stack.Children.Add(new TextBlock
+            {
+                Text = text, FontWeight = FontWeights.SemiBold, Foreground = Mint,
+                Margin = new Thickness(0, 15, 0, 6)
+            });
+            Heading("Apps and primary app");
+            stack.Children.Add(Reason("The primary app controls when the scene returns to your default. Removing an app here keeps it installed."));
             // Apps
             foreach (var app in list.Apps.ToList())
             {
@@ -1372,11 +1263,13 @@ namespace NexusDock.Views
                 var choose = Ui.Button(chosen ? "Primary" : "Make primary");
                 choose.Padding = new Thickness(7, 3, 7, 3);
                 Highlight(choose, chosen);
-                choose.ToolTip = "Launch this app first when Launch all is off. Its effect controls this group.";
+                choose.ToolTip = "The primary app controls the launch shortcut and scene restoration.";
+                System.Windows.Automation.AutomationProperties.SetName(choose, (chosen ? "Primary app " : "Make primary ") + a.Name);
                 choose.Click += (_, _) =>
                 {
                     list.PrimaryAppPath = a.Path;
                     _dock.SaveSettings();
+                    _dock.SyncEffects();
                     _dock.RebuildTabs();
                     Rebuild();
                 };
@@ -1386,7 +1279,8 @@ namespace NexusDock.Views
                 rm.FontFamily = Ui.Glyphs;
                 rm.Padding = new Thickness(6, 2, 6, 2);
                 rm.ToolTip = "Remove from this list";
-                rm.Click += (s, e) => { list.Apps.Remove(a); Changed(true); Rebuild(); };
+                System.Windows.Automation.AutomationProperties.SetName(rm, "Remove " + a.Name + " from this list");
+                rm.Click += (s, e) => { list.Apps.Remove(a); Changed(true); _dock.SyncEffects(); Rebuild(); };
                 Grid.SetColumn(label, 1);
                 Grid.SetColumn(rm, 3);
                 row.Children.Add(img); row.Children.Add(label); row.Children.Add(rm);
@@ -1426,19 +1320,189 @@ namespace NexusDock.Views
             addRow.Children.Add(addSite);
             addRow.Children.Add(addApp);
             stack.Children.Add(addRow);
-            if (_editingGroup == list.Id)
+            Heading("Popout appearance");
+            string inactive = !VisibleModule(ModuleIds.Tabs) ? "Show List tabs in Modules." :
+                !S.LiveDock ? "Turn on “Open popouts from list tabs” in Apps & LiveDocks." : null;
+            void Option(string text, bool value, Action<bool> set, string reason = null, bool refresh = false)
             {
-                _root.Children.Add(card);
-                return;
+                var control = Ui.Switch(value, enabled => { set(enabled); _dock.SaveSettings(); if (refresh) Rebuild(); }, text);
+                control.HorizontalAlignment = HorizontalAlignment.Left;
+                control.Margin = new Thickness(0, 3, 0, 3);
+                stack.Children.Add(control);
+                if (reason == null) return;
+                Dim(control, reason);
+                if (reason != inactive) stack.Children.Add(Reason(reason));
             }
-            listPanel.Header = Summary();
-            listPanel.Foreground = Ui.Text;
-            listPanel.Content = card;
-            listPanel.Margin = new Thickness(0, 5, 0, 5);
-            listPanel.IsExpanded = _expanded.Contains(list.Id);
-            listPanel.Expanded += (_, _) => _expanded.Add(list.Id);
-            listPanel.Collapsed += (_, _) => _expanded.Remove(list.Id);
-            _root.Children.Add(listPanel);
+            if (inactive != null) stack.Children.Add(Reason(inactive));
+            Option("Show names in this popout", list.ShowTileNames, v => list.ShowTileNames = v, inactive);
+            Option("Show CPU, GPU and RAM gauges", list.ShowLiveGauges, v => list.ShowLiveGauges = v, inactive);
+            Option("Sync launch button color with SignalRGB", list.SyncLaunchColor, v => list.SyncLaunchColor = v,
+                inactive ?? (!S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : null), refresh: true);
+            if (inactive == null)
+                stack.Children.Add(Reason(list.SyncLaunchColor && S.SignalRgbEnabled
+                    ? "Uses the live scene when connected and the primary color otherwise."
+                    : "The launch button uses the dock’s primary color."));
+            Heading("Launch behavior");
+            if (inactive != null) stack.Children.Add(Reason("The primary tile is only available in a popout. " + inactive));
+            Option("Launch all apps when I click the primary tile", list.LaunchAll, v => list.LaunchAll = v,
+                inactive ?? (list.Apps.Count < 2 ? "Add a second app to launch a group." : null));
+
+            if (list.Apps.Count > 1 && inactive == null)
+                stack.Children.Add(Reason("The Launch all button always opens every app. This choice only changes the primary tile."));
+            var mode = Pills("SignalRGB on launch", new[] { "Global", "Keep", "Custom" },
+                list.EffectiveSceneMode(), choice =>
+                {
+                    list.SceneMode = choice;
+                    _dock.SaveSettings();
+                    _dock.SyncEffects();
+                    Rebuild();
+                }, choice => choice switch { "Keep" => "Keep current", "Custom" => "Use scene", _ => "Global" });
+            _root.Children.Remove(mode);
+            stack.Children.Add(mode);
+            var scene = EffectRow("Launch scene", list.Effect, value =>
+            {
+                list.Effect = value;
+                _dock.SaveSettings();
+                _dock.SyncEffects();
+            });
+            _root.Children.Remove(scene);
+            stack.Children.Add(scene);
+            if (!S.SignalRgbEnabled || list.Apps.Count == 0)
+            {
+                string reason = !S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : "Add an app above to assign a scene.";
+                Dim(mode, reason);
+                Dim(scene, reason);
+                stack.Children.Add(Reason(reason));
+            }
+            else if (list.EffectiveSceneMode() != "Custom")
+            {
+                string reason = list.EffectiveSceneMode() == "Keep"
+                    ? "Keep current preserves the active scene. Select Use scene to choose a different one."
+                    : "Global follows the general game and alert settings. Select Use scene to override game lighting.";
+                Dim(scene, reason);
+                stack.Children.Add(Reason(reason));
+            }
+            else stack.Children.Add(Reason("Enter an installed effect name or use Pick with SignalRGB Pro."));
+            if (S.SignalRgbEnabled)
+                stack.Children.Add(Reason(string.IsNullOrWhiteSpace(S.NormalEffect)
+                    ? "On exit, restore the previous scene when available."
+                    : "Shared default on exit — " + S.NormalEffect));
+            var lighting = Ui.Button(S.SignalRgbEnabled ? "Edit shared scenes…" : "Open Lighting & colors…");
+            lighting.HorizontalAlignment = HorizontalAlignment.Left;
+            lighting.Click += (_, _) =>
+            {
+                ShowPage("Appearance");
+                if (S.SignalRgbEnabled) Dispatcher.BeginInvoke(new Action(() => _sharedScene?.BringIntoView()), DispatcherPriority.Loaded);
+            };
+            stack.Children.Add(lighting);
+            var icons = new Expander { Header = "List tab icon and colors", Foreground = Ui.Text,
+                Margin = new Thickness(0, 12, 0, 0), IsExpanded = _iconExpanded };
+            if (_iconExpanded) icons.Content = IconPicker(list);
+            icons.Expanded += (_, _) => { _iconExpanded = true; icons.Content ??= IconPicker(list); };
+            icons.Collapsed += (_, _) => _iconExpanded = false;
+            stack.Children.Add(icons);
+            if (!VisibleModule(ModuleIds.Tabs))
+            {
+                const string why = "Show List tabs in Modules to display this icon.";
+                Dim(icons, why);
+                stack.Children.Add(Reason(why));
+            }
+            Heading("Automatic switching");
+            // Profile hours
+            var prof = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+            prof.Children.Add(new TextBlock { Text = "Switch to this list from", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
+            var from = DarkTextBox(list.ActiveFrom?.ToString() ?? "", 40);
+            from.Margin = new Thickness(6, 0, 6, 0);
+            prof.Children.Add(from);
+            prof.Children.Add(new TextBlock { Text = "to", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim });
+            var to = DarkTextBox(list.ActiveTo?.ToString() ?? "", 40);
+            System.Windows.Automation.AutomationProperties.SetName(from, "Schedule start hour");
+            System.Windows.Automation.AutomationProperties.SetName(to, "Schedule end hour");
+            to.Margin = new Thickness(6, 0, 6, 0);
+            prof.Children.Add(to);
+            prof.Children.Add(new TextBlock { Text = "(hours 0–23, blank = off)", VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim, FontSize = 11.5 });
+            void SaveHours()
+            {
+                list.ActiveFrom = int.TryParse(from.Text.Trim(), out int f) && f >= 0 && f <= 23 ? f : (int?)null;
+                list.ActiveTo = int.TryParse(to.Text.Trim(), out int t) && t >= 0 && t <= 23 ? t : (int?)null;
+                from.Text = list.ActiveFrom?.ToString() ?? "";
+                to.Text = list.ActiveTo?.ToString() ?? "";
+                _dock.SaveSettings();
+            }
+            from.LostFocus += (s, e) => SaveHours();
+            to.LostFocus += (s, e) => SaveHours();
+            stack.Children.Add(prof);
+            var scheduleNote = Reason("");
+            stack.Children.Add(scheduleNote);
+            void ScheduleHint()
+            {
+                scheduleNote.Text = !list.ActiveFrom.HasValue && !list.ActiveTo.HasValue
+                    ? "Optional schedule. Enter both hours to switch once when the time window begins."
+                    : !list.ActiveFrom.HasValue || !list.ActiveTo.HasValue || list.ActiveFrom == list.ActiveTo
+                    ? "Schedule inactive. Use two different hours from 0 to 23, or clear both."
+                    : $"Switch once between {list.ActiveFrom:00}:00 and {list.ActiveTo:00}:00" +
+                        (list.ActiveFrom > list.ActiveTo ? " the next day." : ".") + " Changing lists manually still works.";
+            }
+            ScheduleHint();
+            from.LostFocus += (_, _) => ScheduleHint();
+            to.LostFocus += (_, _) => ScheduleHint();
+
+            // Context-aware switching for this list
+            var ctxRow = new Grid { Margin = new Thickness(0, 6, 0, 2) };
+            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ctxRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ctxRow.Children.Add(new TextBlock { Text = "Switch to this list when one of its apps gains focus", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var ctxSwitch = Ui.Switch(list.AutoContext, v => { list.AutoContext = v; _dock.SaveSettings(); Rebuild(); });
+            Grid.SetColumn(ctxSwitch, 1);
+            ctxRow.Children.Add(ctxSwitch);
+            System.Windows.Automation.AutomationProperties.SetName(ctxSwitch, "Switch to this list on app focus");
+            stack.Children.Add(ctxRow);
+
+            var trig = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+            trig.Children.Add(new TextBlock { Text = "Also switch here for:", Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            foreach (var t in list.TriggerApps.ToList())
+            {
+                var trigger = t;
+                var chip = Ui.Button(System.IO.Path.GetFileNameWithoutExtension(trigger) + "  \u2715");
+                chip.Padding = new Thickness(8, 2, 8, 2);
+                chip.Margin = new Thickness(0, 2, 4, 2);
+                chip.ToolTip = "Remove " + trigger;
+                chip.Click += (s, e) => { list.TriggerApps.Remove(trigger); _dock.SaveSettings(); Rebuild(); };
+                trig.Children.Add(chip);
+            }
+            var addTrig = Ui.Button("+ App…");
+            addTrig.Padding = new Thickness(8, 2, 8, 2);
+            addTrig.Margin = new Thickness(0, 2, 4, 2);
+            addTrig.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Apps and shortcuts|*.exe;*.lnk", DereferenceLinks = true, Multiselect = true };
+                if (dlg.ShowDialog(this) != true) return;
+                foreach (var f in dlg.FileNames)
+                {
+                    string exe = System.IO.Path.GetFileName(AppCatalog.ResolveTarget(f));
+                    if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !list.TriggerApps.Contains(exe, StringComparer.OrdinalIgnoreCase))
+                        list.TriggerApps.Add(exe);
+                }
+                _dock.SaveSettings();
+                Rebuild();
+            };
+            trig.Children.Add(addTrig);
+            stack.Children.Add(trig);
+            bool visibleLists = VisibleModule(ModuleIds.Apps) || VisibleModule(ModuleIds.Tabs);
+            if (!visibleLists || !S.ContextAware || !list.AutoContext)
+            {
+                string reason = !visibleLists ? "Show Apps or List tabs in Modules." :
+                    !S.ContextAware ? "Turn on “Switch lists on app focus” in Apps & LiveDocks." :
+                    "Turn on automatic switching for this list to add trigger apps.";
+                if (!visibleLists || !S.ContextAware) Dim(ctxRow, reason);
+                Dim(trig, reason);
+                stack.Children.Add(Reason(reason));
+            }
+
+            del.Margin = new Thickness(0, 20, 0, 4);
+            del.HorizontalAlignment = HorizontalAlignment.Left;
+            stack.Children.Add(del);
+            _root.Children.Add(card);
         }
     }
 }

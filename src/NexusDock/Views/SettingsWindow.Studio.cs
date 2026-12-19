@@ -127,7 +127,7 @@ public partial class SettingsWindow
             Actions(("Apply preset", () => Commit(_pending)), ("Cancel", () => { _pending = null; Rebuild(); }));
             return;
         }
-        Hint("Select a palette to apply it instantly. Your SignalRGB connection stays as configured.");
+        Hint("Choosing a theme changes the palette and surface and turns off wallpaper colors. SignalRGB stays connected if already enabled.");
         Palettes(sample =>
         {
             var draft = new Settings();
@@ -144,10 +144,10 @@ public partial class SettingsWindow
         }));
         Actions(("Customize lighting", () => ShowPage("Appearance")), ("Arrange modules", () => ShowPage("Modules")));
         Section("Share a preset");
-        Hint("Themes include colors, lighting zones and glass effects. Layouts include module order, floating panels, placement and sizes. Apps, usage history and monitor selection stay local.");
+        Hint("Themes include colors, lighting zones and glass effects. Layouts include module order, floating panels, placement, icon sizes and pinned labels. Apps, usage history and monitor selection stay local.");
         Actions(("Export theme", () => ExportPreset(true,false)), ("Export layout", () => ExportPreset(false,true)),
             ("Export both", () => ExportPreset(true,true)));
-        Actions(("Import preset…", ImportPreset), ("Full backup settings", () => ShowPage("General")));
+        Actions(("Import preset…", ImportPreset), ("Personal backups…", () => ShowPage("General")));
     }
 
     private const string Filter = "SpectraDock preset (*.spectradock)|*.spectradock";
@@ -203,7 +203,7 @@ public partial class SettingsWindow
         if (_step == 0)
         {
             Section("Make SpectraDock yours");
-            Hint("Pick a starting palette or keep your current colors. Nothing changes until you select Finish.");
+            Hint("Choose a starting theme or keep your current design. Nothing changes until you select Finish.");
             Palettes(sample => { Palette(draft, sample); Rebuild(); });
         }
         else if (_step == 1)
