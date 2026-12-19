@@ -99,8 +99,14 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button x:Name="TabButton" Style="{StaticResource ToolButton}" Content="{Binding Glyph}" ToolTip="{Binding Name}"
-                                Tag="{Binding}" Click="Tab_Click" PreviewMouseDown="Tab_MouseDown" />
+                        <Button x:Name="TabButton" Style="{StaticResource ToolButton}" ToolTip="{Binding Name}"
+                                Width="Auto" Height="Auto" Padding="2"
+                                Tag="{Binding}" Click="Tab_Click" PreviewMouseDown="Tab_MouseDown">
+                            <Viewbox Width="{Binding DataContext.LiveDockIconSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                     Height="{Binding DataContext.LiveDockIconSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                <ContentPresenter Content="{Binding Glyph}" />
+                            </Viewbox>
+                        </Button>
                         <DataTemplate.Triggers>
                             <DataTrigger Binding="{Binding IsActive}" Value="True">
                                 <Setter TargetName="TabButton" Property="BorderBrush"

@@ -105,6 +105,7 @@ namespace NexusDock.Services
             MigrateModuleSwitches(s);
             NormalizeLayout(s);
             s.Tint = Math.Clamp(s.Tint, 0.05, 0.85);
+            s.LiveDockIconSize = Math.Clamp(s.LiveDockIconSize, 24, 96);
             s.IconSize = Math.Clamp(s.IconSize, 32, 64);
             if (s.ActiveList != Settings.TopListId && !s.Lists.Exists(l => l.Id == s.ActiveList))
                 s.ActiveList = Settings.TopListId;

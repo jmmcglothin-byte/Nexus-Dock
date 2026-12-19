@@ -101,6 +101,9 @@ namespace NexusDock.ViewModels
         public double SepWidth => IsHorizontal ? 1 : 28;
         public double SepHeight => IsHorizontal ? 28 : 1;
 
+        private double _liveDockIconSize = 24;
+        public double LiveDockIconSize { get => _liveDockIconSize; set => Set(ref _liveDockIconSize, value); }
+
         private double _iconSize = 44;
         public double IconSize { get => _iconSize; set { if (Set(ref _iconSize, value)) { Raise(nameof(SlotSize)); Raise(nameof(IconCorner)); Raise(nameof(SlotHeight)); } } }
         public double SlotSize => _iconSize + 12;

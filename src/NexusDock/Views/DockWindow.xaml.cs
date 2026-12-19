@@ -369,6 +369,7 @@ namespace NexusDock.Views
             VM.PanelOrientation = S.Vertical ? Orientation.Vertical : Orientation.Horizontal;
             NexusDock.Controls.DockLayout.SetOrientation(this, VM.PanelOrientation);
             VM.IconSize = S.IconSize;
+            VM.LiveDockIconSize = S.MatchPinnedIconSize ? S.IconSize : S.LiveDockIconSize;
             VM.ShowMedia = S.ShowMedia;
             VM.ShowAudio = S.ShowAudio;
             VM.ShowConnections = S.ShowConnections;

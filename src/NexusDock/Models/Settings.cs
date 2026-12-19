@@ -75,6 +75,8 @@ namespace NexusDock.Models
         public string AccentColor { get; set; } = "#FFD60A";
         public bool UseWallpaperColors { get; set; } = false;
         public double Tint { get; set; } = 0.30;          // 0.05 .. 0.85, darkness of the glass
+        public int LiveDockIconSize { get; set; } = 24;
+        public bool MatchPinnedIconSize { get; set; }
         public double IconSize { get; set; } = 44;        // 32 .. 64
         public bool Vertical { get; set; } = false;
         public string HorizontalEdge { get; set; } = "Bottom"; // Bottom | Top

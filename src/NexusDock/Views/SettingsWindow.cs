@@ -590,11 +590,22 @@ namespace NexusDock.Views
                 "Click a named list tab to open its apps, launch controls and gauges."),
                 !VisibleModule(ModuleIds.Tabs), "Show List tabs in Modules to open LiveDock panels.");
             SubSection("App icons");
-            Group(!apps, "Show Apps in Modules to change pinned icons.", () =>
+            bool tabs = VisibleModule(ModuleIds.Tabs);
+            Locked(SliderRow("Pinned icon size", 32, 64, S.IconSize, v => $"{v:0} px",
+                v => { S.IconSize = Math.Round(v); Changed(); }), !apps && !(tabs && S.MatchPinnedIconSize),
+                tabs ? "Show Apps in Modules or turn on Match pinned icon size." : "Show Apps in Modules.");
+            Group(!tabs, "Show List tabs in Modules to change LiveDock icons.", () =>
             {
-                SliderRow("Pinned icon size", 32, 64, S.IconSize, v => $"{v:0}", v => { S.IconSize = Math.Round(v); Changed(); });
-                Toggle("Show app names", S.ShowLabels, v => { S.ShowLabels = v; Changed(); });
+                Toggle("Match pinned icon size", S.MatchPinnedIconSize,
+                    v => { S.MatchPinnedIconSize = v; Changed(); Rebuild(); },
+                    "Use the pinned app size for all group tabs.");
+                var size = SliderRow("LiveDock icon size", 24, 96, S.LiveDockIconSize, v => $"{v:0} px",
+                    v => { S.LiveDockIconSize = (int)Math.Round(v); Changed(); });
+                Locked(size, tabs && S.MatchPinnedIconSize,
+                    "Match pinned icon size is on. Turn it off to use the saved size shown here.");
             });
+            Locked(Toggle("Show app names", S.ShowLabels, v => { S.ShowLabels = v; Changed(); }),
+                !apps, "Show Apps in Modules to display pinned app names.");
             Locked(Toggle("Animate icons on hover", S.AnimateIcons, v => { S.AnimateIcons = v; _dock.SaveSettings(); }),
                 (!apps && !running) || !SystemParameters.ClientAreaAnimation,
                 !SystemParameters.ClientAreaAnimation ? "Enable Animation effects in Windows accessibility settings." : "Show Apps or Running apps in Modules.");

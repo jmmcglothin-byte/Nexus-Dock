@@ -46,6 +46,7 @@ internal sealed class DockPreset
         if (p.Layout is { } l)
         {
             Require(l.HorizontalEdge is "Top" or "Bottom" && l.VerticalEdge is "Left" or "Right");
+            Require(l.LiveDockIconSize is >= 24 and <= 96);
             Require(l.IconSize is >= 32 and <= 64 && l.DockScale is >= .7 and <= 1.5);
             Require(l.Panels is { Count: > 0 and <= 10 } && l.HiddenModules != null);
             var ids = new HashSet<string>();
@@ -132,6 +133,8 @@ internal sealed class DockPreset
         public required string VerticalEdge { get; init; }
         public required string HorizontalEdge { get; init; }
         public required double DockScale { get; init; }
+        public int LiveDockIconSize { get; init; } = 24;
+        public bool MatchPinnedIconSize { get; init; }
         public required double IconSize { get; init; }
         public required bool ShowLabels { get; init; }
         public required List<PanelLayout> Panels { get; init; }
@@ -143,6 +146,8 @@ internal sealed class DockPreset
             HorizontalEdge = s.HorizontalEdge,
             DockScale = s.DockScale,
             IconSize = s.IconSize,
+            LiveDockIconSize = s.LiveDockIconSize,
+            MatchPinnedIconSize = s.MatchPinnedIconSize,
             ShowLabels = s.ShowLabels,
             Panels = s.Panels,
             HiddenModules = s.HiddenModules,
@@ -154,6 +159,8 @@ internal sealed class DockPreset
             s.HorizontalEdge = HorizontalEdge;
             s.DockScale = DockScale;
             s.IconSize = IconSize;
+            s.LiveDockIconSize = LiveDockIconSize;
+            s.MatchPinnedIconSize = MatchPinnedIconSize;
             s.ShowLabels = ShowLabels;
             s.Panels = Panels;
             s.HiddenModules = HiddenModules;
