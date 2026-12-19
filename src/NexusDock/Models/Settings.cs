@@ -17,6 +17,7 @@ namespace NexusDock.Models
         public string Glyph { get; set; } = "";
         public bool ShowTileNames { get; set; } = true;
         public bool ShowLiveGauges { get; set; }
+        public bool SyncLaunchColor { get; set; }
         public bool LaunchAll { get; set; }
         // Older lists only stored the effect name. Preserve that choice on upgrade.
         public string SceneMode { get; set; }

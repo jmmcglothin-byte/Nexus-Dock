@@ -17,6 +17,54 @@ namespace NexusDock.Views
     public partial class DockWindow
     {
         private Popup _livePopup;
+        private LaunchButton _liveAction;
+
+        private Color LaunchColor(Color[] frame)
+        {
+            if (!_liveAction.Sync || frame == null) return _primary;
+            // Sample the center of the glass, or an edge LED with the older add-on.
+            int rows = _srgb.GlassRows, cols = _srgb.GlassCols;
+            int index = rows > 0 && cols > 0
+                ? _srgb.GlassStart + cols / 2 * rows + rows / 2
+                : _srgb.EdgeLeds / 2;
+            return (uint)index < frame.Length && frame[index].A != 0 ? frame[index] : _primary;
+        }
+
+        private sealed class LaunchButton : Button
+        {
+            public bool Sync { get; init; }
+            private readonly SolidColorBrush _fill = new();
+            private Color _base;
+
+            public LaunchButton() => Background = _fill;
+
+            public void SetColor(Color value)
+            {
+                if (_base == value && _fill.Color.A == 255) return;
+                _base = value;
+                Paint();
+            }
+
+            protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+            {
+                base.OnPropertyChanged(e);
+                if (e.Property == IsPressedProperty || e.Property == IsMouseOverProperty)
+                    Paint();
+            }
+
+            private void Paint()
+            {
+                byte Shade(byte c) => IsPressed ? (byte)(c * .82) :
+                    IsMouseOver ? (byte)Math.Round(c + (255 - c) * .16) : c;
+                var color = Color.FromRgb(Shade(_base.R), Shade(_base.G), Shade(_base.B));
+                _fill.Color = color;
+                // WPF ScRGB channels are linear. Choose the higher-contrast foreground.
+                double luminance = .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
+                var ink = luminance > .17913 ? Brushes.Black : Brushes.White;
+                if (Foreground != ink) Foreground = ink;
+            }
+        }
+
         private bool _launchingGroup;
         private readonly Dictionary<(string Path, string Args), long> _recentStarts = new();
 
@@ -59,7 +107,7 @@ namespace NexusDock.Views
             var popup = NewPopup(anchor);
             _livePopup = popup;
             if (!SystemParameters.ClientAreaAnimation) popup.PopupAnimation = PopupAnimation.None;
-            popup.Closed += (_, _) => { if (_livePopup == popup) _livePopup = null; };
+            popup.Closed += (_, _) => { if (_livePopup == popup) { _livePopup = null; _liveAction = null; } };
             var side = popup.Placement;
             bool lateral = side == PlacementMode.Right || side == PlacementMode.Left;
             popup.Placement = PlacementMode.Custom;
@@ -195,7 +243,13 @@ namespace NexusDock.Views
                 panel.Children.Add(gauges);
             }
 
-            var launch = Ui.Button(count switch { 0 => "+  Add apps", 1 => "▶  Launch", _ => "▶  Launch all" });
+            var launch = new LaunchButton
+            {
+                Content = count switch { 0 => "+  Add apps", 1 => "▶  Launch", _ => "▶  Launch all" },
+                Sync = group.SyncLaunchColor
+            };
+            _liveAction = launch;
+            launch.SetColor(LaunchColor(S.SignalRgbEnabled && _srgb.IsStreaming ? _rgbFrame : null));
             launch.Style = (Style)FindResource("LiveDockAction");
             launch.FontWeight = FontWeights.SemiBold;
             launch.Margin = new Thickness(0);

@@ -1233,6 +1233,8 @@ namespace NexusDock.Views
                 !S.LiveDock ? "Enable Open LiveDock panels in Apps & lists." : null;
             Option("Show application names", list.ShowTileNames, v => list.ShowTileNames = v, inactive);
             Option("Show CPU, GPU and RAM gauges", list.ShowLiveGauges, v => list.ShowLiveGauges = v, inactive);
+            Option("Sync launch button color with SignalRGB", list.SyncLaunchColor, v => list.SyncLaunchColor = v,
+                inactive ?? (!S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : null));
             Option("Launch all when I click the primary tile", list.LaunchAll, v => list.LaunchAll = v,
                 inactive ?? (list.Apps.Count < 2 ? "Add a second app to launch a group." : null));
 

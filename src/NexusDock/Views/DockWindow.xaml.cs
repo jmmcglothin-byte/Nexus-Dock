@@ -2069,6 +2069,7 @@ namespace NexusDock.Views
             Color[] frame = streaming ? _rgbFrame : null;
             RenderNeon(streaming, frame);
             RenderFrost(streaming, frame);
+            _liveAction?.SetColor(LaunchColor(frame));
             if (!streaming && !_lightsWereStreaming) return; // underglow and rings already back to defaults
             _lightsWereStreaming = streaming;
 
