@@ -34,6 +34,7 @@ namespace NexusDock.Services
 
         /// <summary>Raised with a list id, or null to go back to the user's own choice.</summary>
         public event Action<string> ListWanted;
+        public event Action<string> AppFocused;
 
         public ContextWatcher(Func<Settings> settings, Func<IntPtr[]> ownWindows)
         {
@@ -62,6 +63,7 @@ namespace NexusDock.Services
                 if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
                 _timer.Stop();
                 _lastExe = null;
+                _reportedExe = null;
             }
         }
 
@@ -102,8 +104,14 @@ namespace NexusDock.Services
             if (want != _pendingList) { _pendingList = want; _pendingSince = DateTime.Now; return; }
             if ((DateTime.Now - _pendingSince).TotalMilliseconds < 700) return;
             if (want != _lastLogged) { _lastLogged = want; Log.Info($"Context: {Path.GetFileName(exe)} in front -> {(want == null ? "your own list" : ListName(want))}"); }
+            if (_reportedExe != exe)
+            {
+                _reportedExe = exe;
+                AppFocused?.Invoke(exe);
+            }
             ListWanted?.Invoke(want);
         }
+        private string _reportedExe;
         private string _lastLogged = "\0";
 
         private string ListName(string id) => _settings().Lists.FirstOrDefault(l => l.Id == id)?.Name ?? id;

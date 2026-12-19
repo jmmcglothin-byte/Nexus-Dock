@@ -495,11 +495,12 @@ namespace NexusDock.Views
             var alert = EffectRow("During alerts", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
             Locked(alert, !S.AlertsEnabled, "Enable Alerts in Gauges & alerts.");
             var restore = EffectRow("Fallback after effects", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-            var why = Reason("Set an active gaming or alert effect above to use a fallback.");
+            var why = Reason("Set an effect for a group, game or alert to use a fallback.");
             _root.Children.Add(why);
             void UpdateFallback()
             {
-                bool active = (S.GameModeEnabled && !string.IsNullOrWhiteSpace(EffectInput(game).Text))
+                bool active = S.Lists.Any(l => !string.IsNullOrWhiteSpace(l.Effect))
+                    || (S.GameModeEnabled && !string.IsNullOrWhiteSpace(EffectInput(game).Text))
                     || (S.AlertsEnabled && !string.IsNullOrWhiteSpace(EffectInput(alert).Text));
                 restore.IsEnabled = active;
                 restore.Opacity = active ? 1 : .51;
@@ -585,6 +586,9 @@ namespace NexusDock.Views
             bool apps = VisibleModule(ModuleIds.Apps), running = VisibleModule(ModuleIds.Running);
             bool lists = apps || VisibleModule(ModuleIds.Tabs);
             Actions(("Manage visible modules", () => ShowPage("Modules")));
+            Locked(Toggle("Open LiveDock panels", S.LiveDock, v => { S.LiveDock = v; Changed(true); },
+                "Click a named list tab to open its apps, launch controls and gauges."),
+                !VisibleModule(ModuleIds.Tabs), "Show List tabs in Modules to open LiveDock panels.");
             SubSection("App icons");
             Group(!apps, "Show Apps in Modules to change pinned icons.", () =>
             {
@@ -1034,7 +1038,7 @@ namespace NexusDock.Views
             void Refresh()
             {
                 panel.Children.Clear();
-                var selected = list.Apps.FirstOrDefault(a => string.Equals(a.Path, list.PrimaryAppPath, StringComparison.OrdinalIgnoreCase));
+                var selected = list.Primary();
                 var header = new WrapPanel();
                 panel.Children.Add(header);
                 header.Children.Add(new ContentControl
@@ -1057,7 +1061,7 @@ namespace NexusDock.Views
                 Choice(header, "Built-in", !appMode, () => { list.UseAppIcon = false; SaveIcon(); });
                 var source = Choice(header, "Primary app", appMode, () =>
                 {
-                    list.PrimaryAppPath = (selected ?? list.Apps.First()).Path;
+                    list.PrimaryAppPath = selected.Path;
                     list.UseAppIcon = true;
                     SaveIcon();
                 });
@@ -1069,16 +1073,7 @@ namespace NexusDock.Views
                 }
                 if (appMode)
                 {
-                    var apps = new WrapPanel();
-                    panel.Children.Add(apps);
-                    foreach (var app in list.Apps)
-                    {
-                        var pick = Choice(apps, string.IsNullOrWhiteSpace(app.Name) ? app.Path : app.Name,
-                            app == selected, () => { list.PrimaryAppPath = app.Path; SaveIcon(); });
-                        pick.ToolTip = app.Path;
-                        pick.MaxWidth = 240;
-                    }
-                    panel.Children.Add(Reason("Uses the app’s original colors. Switch to Built-in to edit the fallback icon."));
+                    panel.Children.Add(Reason("Using " + selected.Name + ". Choose Make primary beside another app below to switch icons."));
                     return;
                 }
 
@@ -1143,6 +1138,15 @@ namespace NexusDock.Views
             return panel;
         }
 
+        private string _scrollToGroup;
+
+        internal void EditGroup(string id)
+        {
+            _expanded.Add(id);
+            _scrollToGroup = id;
+            ShowPage("Apps");
+        }
+
         private void ListEditor(AppList list)
         {
             var card = new Border
@@ -1180,6 +1184,16 @@ namespace NexusDock.Views
             head.Children.Add(del);
             stack.Children.Add(head);
 
+            var scene = EffectRow("Primary app effect", list.Effect, value => { list.Effect = value; _dock.SaveSettings(); });
+            _root.Children.Remove(scene);
+            stack.Children.Add(scene);
+            if (!S.SignalRgbEnabled || list.Apps.Count == 0)
+            {
+                string reason = !S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : "Add an app below to assign an effect.";
+                Dim(scene, reason);
+                stack.Children.Add(Reason(reason));
+            }
+            else stack.Children.Add(Reason("Use an installed SignalRGB effect name. Pick needs Pro. Set the fallback in Lighting & colors."));
             stack.Children.Add(IconPicker(list));
 
             // Profile hours
@@ -1268,13 +1282,28 @@ namespace NexusDock.Views
                 System.Threading.Tasks.Task.Run(() => AppCatalog.GetIcon(a.Path)).ContinueWith(t => img.Source = t.Result,
                     System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
                 var label = new TextBlock { Text = a.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = a.Path };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                bool chosen = list.Primary() == a;
+                var choose = Ui.Button(chosen ? "Primary" : "Make primary");
+                choose.Padding = new Thickness(7, 3, 7, 3);
+                Highlight(choose, chosen);
+                choose.ToolTip = "Launch this app first when Launch all is off. Its effect controls this group.";
+                choose.Click += (_, _) =>
+                {
+                    list.PrimaryAppPath = a.Path;
+                    _dock.SaveSettings();
+                    _dock.RebuildTabs();
+                    Rebuild();
+                };
+                Grid.SetColumn(choose, 2);
+                row.Children.Add(choose);
                 var rm = Ui.Button("");
                 rm.FontFamily = Ui.Glyphs;
                 rm.Padding = new Thickness(6, 2, 6, 2);
                 rm.ToolTip = "Remove from this list";
                 rm.Click += (s, e) => { list.Apps.Remove(a); Changed(true); Rebuild(); };
                 Grid.SetColumn(label, 1);
-                Grid.SetColumn(rm, 2);
+                Grid.SetColumn(rm, 3);
                 row.Children.Add(img); row.Children.Add(label); row.Children.Add(rm);
                 stack.Children.Add(row);
             }
@@ -1334,6 +1363,11 @@ namespace NexusDock.Views
             listPanel.Expanded += (_, _) => _expanded.Add(list.Id);
             listPanel.Collapsed += (_, _) => _expanded.Remove(list.Id);
             _root.Children.Add(listPanel);
+            if (_scrollToGroup == list.Id)
+            {
+                _scrollToGroup = null;
+                listPanel.Loaded += (_, _) => head.BringIntoView();
+            }
         }
     }
 }

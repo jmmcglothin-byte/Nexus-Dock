@@ -309,19 +309,22 @@ namespace NexusDock.Services
 
         // ---------- launching ----------
 
-        public static void Launch(string path, string args = "", string fileToOpen = null)
+        public static void Launch(string path, string args = "", string fileToOpen = null) =>
+            TryLaunch(path, args, fileToOpen);
+
+        public static bool TryLaunch(string path, string args = "", string fileToOpen = null)
         {
             try
             {
                 if (Targets.IsStore(path))
                 {
                     Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true });
-                    return;
+                    return true;
                 }
                 if (Targets.IsWeb(path))
                 {
                     Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-                    return;
+                    return true;
                 }
                 string target = ResolveTarget(path);
                 var psi = new ProcessStartInfo(fileToOpen != null ? target : path) { UseShellExecute = true };
@@ -330,12 +333,14 @@ namespace NexusDock.Services
                 string dir = SafeDir(target);
                 if (dir != null) psi.WorkingDirectory = dir;
                 Process.Start(psi);
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Error("Launch failed: " + path, ex);
                 MessageBox.Show("Couldn't open " + Path.GetFileName(path) + ".\n\n" + ex.Message, "SpectraDock",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
             }
         }
 

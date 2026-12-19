@@ -15,6 +15,10 @@ namespace NexusDock.Models
         public string Id { get; set; } = System.Guid.NewGuid().ToString("N");
         public string Name { get; set; } = "New list";
         public string Glyph { get; set; } = "";
+        public bool LaunchAll { get; set; }
+        public string Effect { get; set; } = "";
+        public AppEntry Primary() => Apps.Find(a => string.Equals(a.Path, PrimaryAppPath, StringComparison.OrdinalIgnoreCase))
+            ?? (Apps.Count > 0 ? Apps[0] : null);
         public string PrimaryAppPath { get; set; } = "";
         public bool UseAppIcon { get; set; }
         public string IconKey { get; set; } = "";
@@ -112,6 +116,7 @@ namespace NexusDock.Models
         public string CmdOpenAs { get; set; } = "Ask";
         public string PowerShellOpenAs { get; set; } = "Ask";
         public bool ShowStart { get; set; } = true;
+        public bool LiveDock { get; set; } = true;
         public bool ContextAware { get; set; } = true;
         public List<PanelLayout> Panels { get; set; } = new List<PanelLayout>();
         public List<string> HiddenModules { get; set; } = new List<string>();

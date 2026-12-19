@@ -63,7 +63,6 @@ namespace NexusDock.Views
         private const int RunningShown = 8;
         private bool _lightsWereStreaming;
         private string _effectBeforeOverride;
-        private bool _alertEffectActive;
         private string _helperStatus = "";
         private Color _primary = Color.FromRgb(0x2E, 0xE6, 0xC9), _accent = Color.FromRgb(0xFF, 0xD6, 0x0A);
         private static readonly Color AlertRed = Color.FromRgb(255, 77, 77);
@@ -98,12 +97,14 @@ namespace NexusDock.Views
             {
                 EnsureRenderLoop();
                 CheckAddonVersion();
-                if (!IsVisible && !FloatingPanels.Any(f => f.IsVisible)) return; // nothing on screen: skip the process scans
+                bool visible = IsVisible || FloatingPanels.Any(f => f.IsVisible);
+                if (!visible && _sessions.Count == 0) return;
                 if (_scanPending) return;
                 _scanPending = true;
                 try
                 {
                     await RefreshRunningAsync();
+                    if (!visible) return;
                     UpdateSeparators();
                     if (S.ShowRunningApps && (_runningTick++ % 2 == 0)) await RefreshRunningAppsAsync();
                 }
@@ -117,6 +118,7 @@ namespace NexusDock.Views
             _game = new GameModeService(() => OwnWindows());
             _context = new ContextWatcher(() => S, () => OwnWindows());
             _context.ListWanted += OnContextList;
+            _context.AppFocused += FocusGroupScene;
             _downloads.Changed += () => Dispatcher.BeginInvoke(new Action(UpdateDownloadsBadge));
             _downloads.Finished += path => Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -373,6 +375,8 @@ namespace NexusDock.Views
             VM.ShowLabels = S.ShowLabels;
             VM.DownloadsVisibility = S.ShowDownloads ? Visibility.Visible : Visibility.Collapsed;
             UpdateDownloadsBadge();
+            CloseLiveDock();
+            SyncEffects();
             _context?.SetEnabled(S.ContextAware);
             if (!S.ContextAware && _contextActive) OnContextList(null);
             VM.TaskManagerVisibility = S.ShowTaskManager ? Visibility.Visible : Visibility.Collapsed;
@@ -485,8 +489,8 @@ namespace NexusDock.Views
         internal object ListIcon(AppList list, int size)
         {
             var symbol = ListIcons.Lookup(list.IconKey);
-            bool useApp = list.UseAppIcon && !string.IsNullOrEmpty(list.PrimaryAppPath) &&
-                list.Apps.Any(a => string.Equals(a.Path, list.PrimaryAppPath, StringComparison.OrdinalIgnoreCase));
+            var primary = list.Primary();
+            bool useApp = list.UseAppIcon && primary != null;
             object fallback = symbol == null ? list.Glyph :
                 new Image { Width = size, Height = size, Source = SymbolPreview(list, symbol) };
             if (!useApp) return fallback;
@@ -496,7 +500,7 @@ namespace NexusDock.Views
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center, Focusable = false
             };
-            LoadPrimaryIcon(slot, list.PrimaryAppPath);
+            LoadPrimaryIcon(slot, primary.Path);
             return slot;
         }
 
@@ -515,7 +519,7 @@ namespace NexusDock.Views
             VM.Tabs.Clear();
             VM.Tabs.Add(new TabVM { Id = Settings.TopListId, Name = "Top used (middle-click to open all)", Glyph = "", IsActive = S.ActiveList == Settings.TopListId });
             foreach (var l in S.Lists)
-                VM.Tabs.Add(new TabVM { Id = l.Id, Name = l.Name + " (middle-click to open all)", Glyph = ListIcon(l, 24), IsActive = S.ActiveList == l.Id });
+                VM.Tabs.Add(new TabVM { Id = l.Id, Name = l.Name + (S.LiveDock ? " · Open LiveDock" : "") + " (middle-click to open all)", Glyph = ListIcon(l, 24), IsActive = S.ActiveList == l.Id });
         }
 
         private List<AppEntry> EntriesFor(string listId)
@@ -703,6 +707,7 @@ namespace NexusDock.Views
 
         private void SwitchList(string id)
         {
+            CloseLiveDock();
             S.ActiveList = id;
             foreach (var t in VM.Tabs) t.IsActive = t.Id == id;
             SaveSettings();
@@ -716,20 +721,22 @@ namespace NexusDock.Views
             _contextActive = false;
             _context?.UserChoseList();
             SwitchList(tab.Id);
+            var group = S.Lists.FirstOrDefault(l => l.Id == tab.Id);
+            if (S.LiveDock && !_editMode && group != null)
+                OpenLiveDock((FrameworkElement)sender, group);
         }
 
-        private void Tab_MouseDown(object sender, MouseButtonEventArgs e)
+        private async void Tab_MouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ChangedButton != MouseButton.Middle || !(((FrameworkElement)sender).Tag is TabVM tab)) return;
             e.Handled = true;
-            var running = AppCatalog.RunningExePaths();
-            foreach (var entry in EntriesFor(tab.Id))
-                if (!running.Contains(AppCatalog.ResolveTarget(entry.Path))) AppCatalog.Launch(entry.Path, entry.Args);
+            await LaunchGroupAsync(S.Lists.FirstOrDefault(l => l.Id == tab.Id), EntriesFor(tab.Id));
         }
 
         private async Task RefreshRunningAsync()
         {
             var running = await Task.Run(() => AppCatalog.RunningExePaths());
+            if (_sessions.Count > 0) CheckGroupScenes(running);
             foreach (var a in VM.Apps) a.IsRunning = running.Contains(a.ExePath);
         }
 
@@ -772,7 +779,9 @@ namespace NexusDock.Views
             CloseRecentPopup();
             bool forceNew = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             if (!forceNew && app.IsRunning && AppCatalog.FocusExisting(app.ExePath)) return;
-            AppCatalog.Launch(app.Path, app.Entry.Args);
+            if (!AppCatalog.TryLaunch(app.Path, app.Entry.Args)) return;
+            var group = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList);
+            if (group?.Primary()?.Path == app.Path) StartGroupScene(group);
             CountLaunch(app.Path);
             Bounce((FrameworkElement)sender);
             app.IsRunning = true;
@@ -1170,7 +1179,7 @@ namespace NexusDock.Views
                 VM.Gpu.Detail += "\n\n" + _helperStatus;
             }
 
-            UpdateAlertEffect();
+            SyncEffects();
             _overlay?.SetText($"CPU {Fmt(d.CpuTemp, "°")}   GPU {Fmt(d.GpuTemp, "°")}   RAM {Fmt(d.RamLoad, "%")}");
         }
 
@@ -1223,37 +1232,6 @@ namespace NexusDock.Views
                 Color c = !reading.HasValue ? _primary : reading.Value >= limit ? AlertRed : reading.Value >= limit - 15 ? _accent : _primary;
                 if (!(g.Brush is SolidColorBrush sb) || sb.Color != c) g.Brush = Frozen(c);
             }
-        }
-
-        private void UpdateAlertEffect()
-        {
-            if (!S.SignalRgbEnabled || string.IsNullOrWhiteSpace(S.AlertEffect)) return;
-            bool anyAlert = VM.Cpu.IsAlert || VM.Gpu.IsAlert || VM.Ram.IsAlert;
-            if (anyAlert && !_alertEffectActive)
-            {
-                _alertEffectActive = true;
-                _ = OverrideEffectAsync(S.AlertEffect);
-            }
-            else if (!anyAlert && _alertEffectActive)
-            {
-                _alertEffectActive = false;
-                RestoreEffect(_game.Active && !string.IsNullOrWhiteSpace(S.GameEffect) ? S.GameEffect : null);
-            }
-        }
-
-        private async Task OverrideEffectAsync(string effect)
-        {
-            if (_effectBeforeOverride == null)
-                _effectBeforeOverride = await SignalRgbService.GetCurrentEffectAsync() ?? S.NormalEffect;
-            SignalRgbService.ApplyEffect(effect);
-        }
-
-        private void RestoreEffect(string instead = null)
-        {
-            if (!string.IsNullOrWhiteSpace(instead)) { SignalRgbService.ApplyEffect(instead); return; }
-            string back = _effectBeforeOverride ?? S.NormalEffect;
-            _effectBeforeOverride = null;
-            if (!string.IsNullOrWhiteSpace(back)) SignalRgbService.ApplyEffect(back);
         }
 
         // ---------- gauge popups ----------
@@ -1456,6 +1434,7 @@ namespace NexusDock.Views
         private void ShowListTemporarily(string id)
         {
             if (id != Settings.TopListId && !S.Lists.Any(l => l.Id == id)) id = Settings.TopListId;
+            CloseLiveDock();
             S.ActiveList = id;
             foreach (var t in VM.Tabs) t.IsActive = t.Id == id;
             RebuildApps();
@@ -2011,6 +1990,7 @@ namespace NexusDock.Views
 
         private void OnGameEntered()
         {
+            CloseLiveDock();
             // Behind-windows mode: the full-screen app already covers the dock, so don't hide it (no pop-back-in later).
             if (S.DockOnTop && !_altTabOn)
             {
@@ -2022,8 +2002,7 @@ namespace NexusDock.Views
                 _overlay ??= new MiniOverlay();
                 _overlay.ShowAt(S.OverlayCorner);
             }
-            if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
-                _ = OverrideEffectAsync(S.GameEffect);
+            SyncEffects();
         }
 
         /// <summary>On top of everything, or an ordinary window other apps can cover.</summary>
@@ -2048,8 +2027,7 @@ namespace NexusDock.Views
                 if (S.Panels.First(p => p.IsMain).Modules.Count > 0) { Show(); Reposition(); }
                 SetFloatsVisible(true);
             }
-            if (S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(S.GameEffect) && !_alertEffectActive)
-                RestoreEffect();
+            SyncEffects();
         }
 
         // =====================================================================
@@ -2345,6 +2323,9 @@ namespace NexusDock.Views
 
         public void Cleanup()
         {
+            _stoppingScenes = true;
+            SyncEffects();
+            CloseLiveDock();
             _game?.Stop();
             RemoveAltTabHook();
             try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; } catch { }
