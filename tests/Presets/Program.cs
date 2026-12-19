@@ -61,3 +61,6 @@ foreach (var bad in new[] { "{}", "null", "[]", valid.Replace("/1","/2"), valid.
     catch (System.Text.Json.JsonException) {}
 }
 Console.WriteLine("Preset round trips, privacy, undo and invalid input checks passed.");
+
+new NexusDock.Views.DockWindow().CheckScenes();
+Console.WriteLine("LiveDock scene checks passed.");

@@ -98,7 +98,7 @@ namespace NexusDock.Views
                 EnsureRenderLoop();
                 CheckAddonVersion();
                 bool visible = IsVisible || FloatingPanels.Any(f => f.IsVisible);
-                if (!visible && _sessions.Count == 0) return;
+                if (!visible && _session == null) return;
                 if (_scanPending) return;
                 _scanPending = true;
                 try
@@ -737,7 +737,7 @@ namespace NexusDock.Views
         private async Task RefreshRunningAsync()
         {
             var running = await Task.Run(() => AppCatalog.RunningExePaths());
-            if (_sessions.Count > 0) CheckGroupScenes(running);
+            if (_session != null) CheckGroupScenes(running);
             foreach (var a in VM.Apps) a.IsRunning = running.Contains(a.ExePath);
         }
 
@@ -779,9 +779,13 @@ namespace NexusDock.Views
             if (_suppressClick) { _suppressClick = false; return; } // that press was a drag, not a click
             CloseRecentPopup();
             bool forceNew = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-            if (!forceNew && app.IsRunning && AppCatalog.FocusExisting(app.ExePath)) return;
-            if (!AppCatalog.TryLaunch(app.Path, app.Entry.Args)) return;
             var group = S.Lists.FirstOrDefault(l => l.Id == S.ActiveList);
+            if (!forceNew && app.IsRunning && AppCatalog.FocusExisting(app.ExePath))
+            {
+                if (group?.Primary()?.Path == app.Path) StartGroupScene(group);
+                return;
+            }
+            if (!AppCatalog.TryLaunch(app.Path, app.Entry.Args)) return;
             if (group?.Primary()?.Path == app.Path) StartGroupScene(group);
             CountLaunch(app.Path);
             Bounce((FrameworkElement)sender);

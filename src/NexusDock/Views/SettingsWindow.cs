@@ -495,24 +495,9 @@ namespace NexusDock.Views
             Locked(game, !S.GameModeEnabled, "Enable full-screen detection in Game mode.");
             var alert = EffectRow("During alerts", S.AlertEffect, v => { S.AlertEffect = v; _dock.SaveSettings(); });
             Locked(alert, !S.AlertsEnabled, "Enable Alerts in Gauges & alerts.");
-            var restore = EffectRow("Fallback after effects", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
-            var why = Reason("Set an effect for a group, game or alert to use a fallback.");
-            _root.Children.Add(why);
-            void UpdateFallback()
-            {
-                bool active = S.Lists.Any(l => !string.IsNullOrWhiteSpace(l.Effect))
-                    || (S.GameModeEnabled && !string.IsNullOrWhiteSpace(EffectInput(game).Text))
-                    || (S.AlertsEnabled && !string.IsNullOrWhiteSpace(EffectInput(alert).Text));
-                restore.IsEnabled = active;
-                restore.Opacity = active ? 1 : .51;
-                why.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-            }
-            EffectInput(game).TextChanged += (_, _) => UpdateFallback();
-            EffectInput(alert).TextChanged += (_, _) => UpdateFallback();
-            UpdateFallback();
+            EffectRow("Default scene", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
+            Hint("Shared by all LiveDocks. When the primary app exits, this scene takes priority. Leave blank to restore the previous scene when SignalRGB can report it.");
         }
-
-        private static TextBox EffectInput(Grid row) => (TextBox)((StackPanel)row.Children[1]).Children[0];
 
         private void PageGauges()
         {
@@ -1000,7 +985,17 @@ namespace NexusDock.Views
         private Grid EffectRow(string label, string value, Action<string> onChange)
         {
             var box = DarkTextBox(value, 170);
-            box.LostFocus += (s, e) => onChange(box.Text.Trim());
+            string saved = box.Text.Trim();
+            void Commit()
+            {
+                string next = box.Text.Trim();
+                if (saved == next) return;
+                saved = next;
+                onChange(next);
+            }
+            box.LostFocus += (_, _) => Commit();
+            box.Unloaded += (_, _) => Commit();
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
             var pick = Ui.Button("Pick…");
             pick.Padding = new Thickness(8, 3, 8, 3);
             pick.Margin = new Thickness(6, 0, 0, 0);
@@ -1016,7 +1011,7 @@ namespace NexusDock.Views
             popup.Child = listBox;
             listBox.MouseUp += (s, e) =>
             {
-                if (listBox.SelectedItem is ListBoxItem it) { box.Text = (string)it.Content; onChange(box.Text); popup.IsOpen = false; }
+                if (listBox.SelectedItem is ListBoxItem it) { box.Text = (string)it.Content; Commit(); popup.IsOpen = false; }
             };
             pick.Click += async (s, e) =>
             {
@@ -1241,16 +1236,47 @@ namespace NexusDock.Views
             Option("Launch all when I click the primary tile", list.LaunchAll, v => list.LaunchAll = v,
                 inactive ?? (list.Apps.Count < 2 ? "Add a second app to launch a group." : null));
 
-            var scene = EffectRow("Primary app effect", list.Effect, value => { list.Effect = value; _dock.SaveSettings(); });
+            var mode = Pills("SignalRGB on launch", new[] { "Global", "Keep", "Custom" },
+                list.EffectiveSceneMode(), choice =>
+                {
+                    list.SceneMode = choice;
+                    _dock.SaveSettings();
+                    _dock.SyncEffects();
+                    Rebuild();
+                }, choice => choice switch { "Keep" => "Keep current", "Custom" => "Use scene", _ => "Global" });
+            _root.Children.Remove(mode);
+            stack.Children.Add(mode);
+            var scene = EffectRow("Launch scene", list.Effect, value =>
+            {
+                list.Effect = value;
+                _dock.SaveSettings();
+                _dock.SyncEffects();
+            });
             _root.Children.Remove(scene);
             stack.Children.Add(scene);
             if (!S.SignalRgbEnabled || list.Apps.Count == 0)
             {
-                string reason = !S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : "Add an app below to assign an effect.";
+                string reason = !S.SignalRgbEnabled ? "Turn on SignalRGB control in Lighting & colors." : "Add an app below to assign a scene.";
+                Dim(mode, reason);
                 Dim(scene, reason);
                 stack.Children.Add(Reason(reason));
             }
-            else stack.Children.Add(Reason("Use an installed SignalRGB effect name. Pick needs Pro. Set the fallback in Lighting & colors."));
+            else if (list.EffectiveSceneMode() != "Custom")
+            {
+                string reason = list.EffectiveSceneMode() == "Keep"
+                    ? "Keep current preserves the active scene. Select Use scene to choose a different one."
+                    : "Global follows the general game and alert settings. Select Use scene to override game lighting.";
+                Dim(scene, reason);
+                stack.Children.Add(Reason(reason));
+            }
+            else stack.Children.Add(Reason("Enter an installed effect name or use Pick with SignalRGB Pro."));
+            if (_editingGroup == list.Id && S.SignalRgbEnabled)
+            {
+                var home = EffectRow("Default scene (all docks)", S.NormalEffect, v => { S.NormalEffect = v; _dock.SaveSettings(); });
+                _root.Children.Remove(home);
+                stack.Children.Add(home);
+                stack.Children.Add(Reason("Restored when the primary app exits. If blank, SpectraDock asks SignalRGB for the previous scene."));
+            }
             stack.Children.Add(IconPicker(list));
 
             // Profile hours

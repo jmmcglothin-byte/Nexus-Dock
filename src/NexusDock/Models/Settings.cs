@@ -18,6 +18,10 @@ namespace NexusDock.Models
         public bool ShowTileNames { get; set; } = true;
         public bool ShowLiveGauges { get; set; }
         public bool LaunchAll { get; set; }
+        // Older lists only stored the effect name. Preserve that choice on upgrade.
+        public string SceneMode { get; set; }
+        public string EffectiveSceneMode() => SceneMode is "Keep" or "Custom" or "Global" ? SceneMode :
+            string.IsNullOrWhiteSpace(Effect) ? "Global" : "Custom";
         public string Effect { get; set; } = "";
         public AppEntry Primary() => Apps.Find(a => string.Equals(a.Path, PrimaryAppPath, StringComparison.OrdinalIgnoreCase))
             ?? (Apps.Count > 0 ? Apps[0] : null);

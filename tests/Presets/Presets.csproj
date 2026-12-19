@@ -7,5 +7,6 @@
   <ItemGroup>
     <Compile Include="../../src/NexusDock/Models/Settings.cs" />
     <Compile Include="../../src/NexusDock/Services/DockPreset.cs" />
+    <Compile Include="../../src/NexusDock/Views/DockWindow.Scenes.cs" />
   </ItemGroup>
 </Project>
