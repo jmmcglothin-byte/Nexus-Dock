@@ -83,74 +83,70 @@ namespace NexusDock.Views
                 };
             };
 
-            var panel = new StackPanel { Width = 414, Margin = new Thickness(16, 14, 16, 12) };
-            var header = new DockPanel();
-            var identity = new ContentControl
-            {
-                Content = ListIcon(group, 36), FontFamily = Ui.Glyphs, FontSize = 24,
-                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0)
-            };
-            header.Children.Add(identity);
-            var launch = Ui.Button("");
-            launch.Background = Frozen(Color.FromRgb(193, 251, 237));
-            launch.Foreground = Frozen(Color.FromRgb(8, 33, 38));
-            launch.FontWeight = FontWeights.SemiBold;
-            launch.Padding = new Thickness(14, 8, 14, 8);
-            DockPanel.SetDock(launch, Dock.Right);
-            header.Children.Add(launch);
-            var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var title = LiveText(group.Name, 20);
-            title.FontWeight = FontWeights.SemiBold;
-            titles.Children.Add(title);
-            var primary = group.Primary();
-            var detail = LiveText("", 12, Ui.Dim);
-            titles.Children.Add(detail);
-            header.Children.Add(titles);
-            panel.Children.Add(header);
+            int count = group.Apps.Count;
+            int columns = count switch { <= 2 => 2, 3 or 5 or 6 => 3, _ => 4 };
+            double width = columns switch { 2 => 316, 3 => 390, _ => 472 };
+            var panel = new StackPanel { Width = width, Margin = new Thickness(18, 12, 18, 18) };
 
             void Edit()
             {
                 popup.IsOpen = false;
-                OpenSettings("Apps");
+                OpenSettings();
                 _settingsWindow.EditGroup(group.Id);
             }
-            void Label()
-            {
-                launch.Content = primary == null ? "Add apps" : group.LaunchAll ? "Launch all" : "Launch";
-                detail.Text = primary == null ? "Choose apps for this group" :
-                    group.LaunchAll ? $"Launch all · {group.Apps.Count} apps" : "Only " + EntryName(primary);
-            }
-            Task LaunchSelection(AppEntry app) =>
-                LaunchGroupAsync(group, group.LaunchAll && app == primary ? group.Apps : new[] { app });
 
-            Label();
-            launch.Click += async (_, _) =>
-            {
-                if (primary == null) { Edit(); return; }
-                popup.IsOpen = false;
-                await LaunchSelection(primary);
-            };
+            var header = new DockPanel();
+            var gear = Ui.Button("\uE713");
+            gear.FontFamily = Ui.Glyphs;
+            gear.FontSize = 18;
+            gear.Margin = new Thickness(0);
+            gear.Padding = new Thickness(7);
+            gear.Background = Brushes.Transparent;
+            gear.BorderBrush = Brushes.Transparent;
+            gear.ToolTip = "Edit " + group.Name;
+            System.Windows.Automation.AutomationProperties.SetName(gear, "Edit " + group.Name);
+            gear.Click += (_, _) => Edit();
+            DockPanel.SetDock(gear, Dock.Right);
+            header.Children.Add(gear);
+            var title = LiveText(group.Name, 21);
+            title.FontWeight = FontWeights.SemiBold;
+            title.ToolTip = group.Name;
+            title.Margin = new Thickness(0, 0, 10, 0);
+            header.Children.Add(title);
+            panel.Children.Add(header);
+            panel.Children.Add(new Border { Height = 1, Background = Ui.Line, Margin = new Thickness(0, 9, 0, 10) });
 
-            var tiles = new WrapPanel { Width = 392 };
+            var primary = group.Primary();
+            int rowHeight = group.ShowTileNames ? 122 : 94;
+            var tiles = new UniformGrid { Columns = count == 1 ? 1 : columns };
             foreach (var app in group.Apps)
             {
-                var logo = new Image { Width = 32, Height = 32, Margin = new Thickness(0, 0, 0, 6) };
-                var tile = new StackPanel { Width = 80 };
+                var logo = new Image { Width = 48, Height = 48 };
+                var tile = new StackPanel();
                 tile.Children.Add(logo);
-                var caption = LiveText(EntryName(app), 12);
-                caption.TextAlignment = TextAlignment.Center;
-                tile.Children.Add(caption);
-                var button = Ui.Button("", app == primary ? VM.PrimaryBrush : Ui.Line);
+                string name = EntryName(app);
+                if (group.ShowTileNames)
+                {
+                    var caption = LiveText(name, 13);
+                    caption.Margin = new Thickness(0, 9, 0, 0);
+                    caption.TextAlignment = TextAlignment.Center;
+                    caption.FontWeight = FontWeights.SemiBold;
+                    tile.Children.Add(caption);
+                }
+                var button = Ui.Button("");
                 button.Content = tile;
-                button.Width = 90;
-                button.Padding = new Thickness(3, 10, 3, 9);
-                button.Background = Frozen(Color.FromArgb(128, 5, 13, 29));
-                button.ToolTip = EntryName(app) + (app == primary ? " · Primary" : "");
-                System.Windows.Automation.AutomationProperties.SetName(button, EntryName(app));
+                button.Height = rowHeight - 12;
+                button.Margin = new Thickness(6);
+                button.Padding = new Thickness(7, 4, 7, 4);
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.Background = Frozen(Color.FromArgb(35, 185, 220, 250));
+                bool launchGroup = app == primary && group.LaunchAll && count > 1;
+                button.ToolTip = name + (launchGroup ? " · Launch all" : app == primary ? " · Primary" : "");
+                System.Windows.Automation.AutomationProperties.SetName(button, (string)button.ToolTip);
                 button.Click += async (_, _) =>
                 {
                     popup.IsOpen = false;
-                    await LaunchSelection(app);
+                    await LaunchGroupAsync(group, launchGroup ? group.Apps : new[] { app });
                 };
                 if (S.AnimateIcons && SystemParameters.ClientAreaAnimation)
                 {
@@ -165,52 +161,52 @@ namespace NexusDock.Views
                 {
                     try { logo.Source = await Task.Run(() => AppCatalog.GetIcon(app.Path)); }
                     catch (Exception ex) { Log.Error("LiveDock icon", ex); }
+                    if (logo.Source == null)
+                    {
+                        var initial = LiveText(string.IsNullOrWhiteSpace(name) ? "?" :
+                            System.Globalization.StringInfo.GetNextTextElement(name), 28);
+                        initial.TextAlignment = TextAlignment.Center;
+                        initial.Height = 48;
+                        tile.Children.Remove(logo);
+                        tile.Children.Insert(0, initial);
+                    }
                 };
                 tiles.Children.Add(button);
             }
-            if (primary != null)
+            if (count > 0)
             {
                 panel.Children.Add(new ScrollViewer
                 {
-                    Content = tiles, MaxHeight = 176, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 10, 0, 8)
+                    Content = tiles, MaxHeight = 2 * rowHeight, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(-6, 0, -6, 10)
                 });
-                var tools = new DockPanel();
-                var toggle = Ui.Switch(group.LaunchAll, enabled => { group.LaunchAll = enabled; SaveSettings(); Label(); });
-                tools.Children.Add(toggle);
-                var label = LiveText("Launch all", 13);
-                label.Margin = new Thickness(8, 0, 0, 0);
-                tools.Children.Add(label);
-                var edit = Ui.Button("Edit group");
-                edit.Click += (_, _) => Edit();
-                DockPanel.SetDock(edit, Dock.Right);
-                tools.Children.Add(edit);
-                var capture = Ui.Button("Screenshot");
-                capture.Click += async (_, _) =>
+            }
+            if (group.ShowLiveGauges)
+            {
+                var gauges = new UniformGrid { Rows = 1, Margin = new Thickness(0, 2, 0, 15) };
+                foreach (var gauge in new[] { VM.Cpu, VM.Gpu, VM.Ram })
                 {
-                    popup.IsOpen = false;
-                    await Task.Delay(180);
-                    AppCatalog.Launch("ms-screenclip:");
-                };
-                DockPanel.SetDock(capture, Dock.Right);
-                tools.Children.Add(capture);
-                panel.Children.Add(tools);
+                    var value = LiveText("", 13);
+                    value.TextAlignment = TextAlignment.Center;
+                    value.SetBinding(TextBlock.TextProperty, new Binding("Text") { Source = gauge, StringFormat = gauge.Label + "  {0}" });
+                    value.SetBinding(ToolTipProperty, new Binding("Detail") { Source = gauge });
+                    gauges.Children.Add(value);
+                }
+                panel.Children.Add(gauges);
             }
 
-            var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-            foreach (var gauge in new[] { VM.Cpu, VM.Gpu, VM.Ram })
+            var launch = Ui.Button(count switch { 0 => "+  Add apps", 1 => "▶  Launch", _ => "▶  Launch all" });
+            launch.Style = (Style)FindResource("LiveDockAction");
+            launch.FontWeight = FontWeights.SemiBold;
+            launch.Margin = new Thickness(0);
+            launch.Padding = new Thickness(12, 10, 12, 10);
+            launch.Click += async (_, _) =>
             {
-                var value = LiveText("", 13);
-                value.MinWidth = 83;
-                value.SetBinding(TextBlock.TextProperty, new Binding("Text") { Source = gauge, StringFormat = gauge.Label + "  {0}" });
-                footer.Children.Add(value);
-            }
-            var lighting = LiveText(S.SignalRgbEnabled && !string.IsNullOrWhiteSpace(group.Effect)
-                ? "SignalRGB · " + group.Effect : "Dock lighting", 12);
-            lighting.TextAlignment = TextAlignment.Right;
-            lighting.ToolTip = lighting.Text;
-            footer.Children.Add(lighting);
-            panel.Children.Add(footer);
+                if (primary == null) { Edit(); return; }
+                popup.IsOpen = false;
+                await LaunchGroupAsync(group, group.Apps);
+            };
+            panel.Children.Add(launch);
 
             var outline = new LinearGradientBrush(_primary, _accent, 25);
             var glass = new Border

@@ -15,6 +15,8 @@ namespace NexusDock.Models
         public string Id { get; set; } = System.Guid.NewGuid().ToString("N");
         public string Name { get; set; } = "New list";
         public string Glyph { get; set; } = "";
+        public bool ShowTileNames { get; set; } = true;
+        public bool ShowLiveGauges { get; set; }
         public bool LaunchAll { get; set; }
         public string Effect { get; set; } = "";
         public AppEntry Primary() => Apps.Find(a => string.Equals(a.Path, PrimaryAppPath, StringComparison.OrdinalIgnoreCase))

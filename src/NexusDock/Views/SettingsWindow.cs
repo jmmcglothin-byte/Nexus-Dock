@@ -131,7 +131,7 @@ namespace NexusDock.Views
         private string _page = "Layout";
 
         /// <summary>Jumps to a page (by its key in the sidebar list).</summary>
-        public void ShowPage(string key)
+        public void ShowPage(string key, string groupId = null)
         {
             key = key switch
             {
@@ -141,6 +141,7 @@ namespace NexusDock.Views
                 _ => key
             };
             if (key != "Welcome" && !PageList.Any(p => p.key == key)) return;
+            _editingGroup = groupId;
             _page = key;
             (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop();
             if (_nav == null) return;
@@ -217,7 +218,7 @@ namespace NexusDock.Views
                 }
                 b.BorderBrush = k == _page ? new SolidColorBrush(Color.FromArgb(110, 46, 230, 201)) : Brushes.Transparent;
                 b.Foreground = k == _page ? new SolidColorBrush(Color.FromRgb(124, 250, 226)) : Ui.Text;
-                b.Click += (s, e) => { _page = k; _root.Children.Clear(); Build(); (Content as Grid)?.Children.OfType<ScrollViewer>().LastOrDefault()?.ScrollToTop(); };
+                b.Click += (_, _) => ShowPage(k);
                 _nav.Children.Add(b);
             }
             var setup = Ui.Button("Quick setup…");
@@ -582,6 +583,18 @@ namespace NexusDock.Views
 
         private void PageApps()
         {
+            if (_editingGroup != null)
+            {
+                var group = S.Lists.FirstOrDefault(l => l.Id == _editingGroup);
+                if (group != null)
+                {
+                    Section("LiveDock settings");
+                    Actions(("‹  All apps & lists", () => ShowPage("Apps")));
+                    ListEditor(group);
+                    return;
+                }
+                _editingGroup = null;
+            }
             Section("Apps & lists");
             bool apps = VisibleModule(ModuleIds.Apps), running = VisibleModule(ModuleIds.Running);
             bool lists = apps || VisibleModule(ModuleIds.Tabs);
@@ -874,27 +887,18 @@ namespace NexusDock.Views
 
         private UIElement Toggle(string label, bool value, Action<bool> onChange, string hint = null)
         {
-            bool state = value;
-            var knob = new Ellipse { Width = 16, Height = 16, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(2, 0, 0, 0) };
-            var track = new Border { Width = 40, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Child = knob, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
-            void Paint()
-            {
-                var teal = new SolidColorBrush(Color.FromRgb(46, 230, 201));
-                track.Background = state ? teal : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
-                track.BorderBrush = state ? teal : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
-                knob.Margin = new Thickness(state ? 20 : 2, 0, 0, 0);
-                knob.Fill = state ? new SolidColorBrush(Color.FromRgb(10, 26, 31)) : Brushes.White;
-            }
-            Paint();
-            var row = LabeledRow(label, track, hint);
+            var toggle = Ui.Switch(value, onChange);
+            System.Windows.Automation.AutomationProperties.SetName(toggle, label);
+            var row = LabeledRow(label, toggle, hint);
             row.Background = Brushes.Transparent;
             row.Cursor = Cursors.Hand;
-            row.MouseLeftButtonUp += (s, e) =>
+            // The toggle handles its own click. The label and hint remain clickable too.
+            row.MouseLeftButtonUp += (_, e) =>
             {
-                if (!row.IsEnabled) return;
-                state = !state;
-                Paint();
-                onChange(state);
+                if (!row.IsEnabled || toggle.IsMouseOver) return;
+                toggle.IsChecked = toggle.IsChecked != true;
+                e.Handled = true;
+                onChange(toggle.IsChecked == true);
             };
             return row;
         }
@@ -903,7 +907,13 @@ namespace NexusDock.Views
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
             var readout = new TextBlock { Text = fmt(value), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Dim };
-            var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 170, VerticalAlignment = VerticalAlignment.Center, IsSnapToTickEnabled = true, TickFrequency = 1 };
+            var slider = new Slider
+            {
+                Style = (Style)FindResource("SettingsSlider"),
+                Minimum = min, Maximum = max, Value = value, VerticalAlignment = VerticalAlignment.Center,
+                IsSnapToTickEnabled = true, TickFrequency = 1
+            };
+            System.Windows.Automation.AutomationProperties.SetName(slider, label);
             var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             debounce.Tick += (s, e) => { debounce.Stop(); onChange(slider.Value); };
             slider.ValueChanged += (s, e) => { readout.Text = fmt(slider.Value); debounce.Stop(); if (_page == "Welcome") onChange(slider.Value); else debounce.Start(); };
@@ -1149,13 +1159,12 @@ namespace NexusDock.Views
             return panel;
         }
 
-        private string _scrollToGroup;
+        private string _editingGroup;
 
         internal void EditGroup(string id)
         {
             _expanded.Add(id);
-            _scrollToGroup = id;
-            ShowPage("Apps");
+            ShowPage("Apps", id);
         }
 
         private void ListEditor(AppList list)
@@ -1176,9 +1185,29 @@ namespace NexusDock.Views
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var listPanel = new Expander();
+            string Summary() => $"{list.Name}   ·   {list.Apps.Count} apps";
             var name = DarkTextBox(list.Name, 220);
+            name.MaxLength = 60;
+            System.Windows.Automation.AutomationProperties.SetName(name, "LiveDock name");
+            stack.Children.Add(new TextBlock { Text = "LiveDock name", Foreground = Ui.Dim, Margin = new Thickness(0, 4, 0, 4) });
             name.HorizontalAlignment = HorizontalAlignment.Left;
-            name.LostFocus += (s, e) => { if (name.Text.Trim().Length > 0 && name.Text.Trim() != list.Name) { list.Name = name.Text.Trim(); Changed(true); } };
+            void SaveName()
+            {
+                string next = name.Text.Trim();
+                if (next.Length == 0 || next == list.Name) { name.Text = list.Name; return; }
+                list.Name = next;
+                listPanel.Header = Summary();
+                _dock.SaveSettings();
+                _dock.RebuildTabs();
+            }
+            name.LostFocus += (_, _) => SaveName();
+            name.Unloaded += (_, _) => SaveName();
+            name.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) { SaveName(); e.Handled = true; }
+                if (e.Key == Key.Escape) { name.Text = list.Name; e.Handled = true; }
+            };
             var del = Ui.Button("Delete list", Ui.Danger, Ui.Danger);
             del.Padding = new Thickness(10, 3, 10, 3);
             del.Click += (s, e) =>
@@ -1194,6 +1223,23 @@ namespace NexusDock.Views
             head.Children.Add(name);
             head.Children.Add(del);
             stack.Children.Add(head);
+
+            void Option(string text, bool value, Action<bool> set, string reason = null)
+            {
+                var control = Ui.Switch(value, enabled => { set(enabled); _dock.SaveSettings(); }, text);
+                control.HorizontalAlignment = HorizontalAlignment.Left;
+                control.Margin = new Thickness(0, 3, 0, 3);
+                stack.Children.Add(control);
+                if (reason == null) return;
+                Dim(control, reason);
+                stack.Children.Add(Reason(reason));
+            }
+            string inactive = !VisibleModule(ModuleIds.Tabs) ? "Show List tabs in Modules." :
+                !S.LiveDock ? "Enable Open LiveDock panels in Apps & lists." : null;
+            Option("Show application names", list.ShowTileNames, v => list.ShowTileNames = v, inactive);
+            Option("Show CPU, GPU and RAM gauges", list.ShowLiveGauges, v => list.ShowLiveGauges = v, inactive);
+            Option("Launch all when I click the primary tile", list.LaunchAll, v => list.LaunchAll = v,
+                inactive ?? (list.Apps.Count < 2 ? "Add a second app to launch a group." : null));
 
             var scene = EffectRow("Primary app effect", list.Effect, value => { list.Effect = value; _dock.SaveSettings(); });
             _root.Children.Remove(scene);
@@ -1352,22 +1398,19 @@ namespace NexusDock.Views
             addRow.Children.Add(addSite);
             addRow.Children.Add(addApp);
             stack.Children.Add(addRow);
-            var listPanel = new Expander
+            if (_editingGroup == list.Id)
             {
-                Header = $"{list.Name}   ·   {list.Apps.Count} apps",
-                Foreground = Ui.Text,
-                Content = card,
-                Margin = new Thickness(0, 5, 0, 5),
-                IsExpanded = _expanded.Contains(list.Id)
-            };
+                _root.Children.Add(card);
+                return;
+            }
+            listPanel.Header = Summary();
+            listPanel.Foreground = Ui.Text;
+            listPanel.Content = card;
+            listPanel.Margin = new Thickness(0, 5, 0, 5);
+            listPanel.IsExpanded = _expanded.Contains(list.Id);
             listPanel.Expanded += (_, _) => _expanded.Add(list.Id);
             listPanel.Collapsed += (_, _) => _expanded.Remove(list.Id);
             _root.Children.Add(listPanel);
-            if (_scrollToGroup == list.Id)
-            {
-                _scrollToGroup = null;
-                listPanel.Loaded += (_, _) => head.BringIntoView();
-            }
         }
     }
 }

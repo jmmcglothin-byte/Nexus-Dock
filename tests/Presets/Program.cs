@@ -16,6 +16,16 @@ source.HiddenModules.Add("tools");
 source.Panels.Add(new PanelLayout { IsMain = true, Modules = ModuleIds.All.Except(new[] {"media","tools"}).Reverse().ToList() });
 source.Panels.Add(new PanelLayout { Modules = new() { "media" }, X = -100, Scale = 1.7, Vertical = true });
 void Check(bool ok) { if (!ok) throw new Exception("Preset assertion failed"); }
+// Upgrading legacy groups should preserve their launch behavior and give each independent display settings.
+var groups = System.Text.Json.JsonSerializer.Deserialize<List<AppList>>("""[{"Name":"Dev","LaunchAll":true},{"Name":"Gaming"}]""")!;
+Check(groups[0].ShowTileNames && !groups[0].ShowLiveGauges && groups[0].LaunchAll);
+groups[0].Name = "AI";
+groups[0].ShowTileNames = false;
+groups[0].ShowLiveGauges = true;
+var restored = System.Text.Json.JsonSerializer.Deserialize<List<AppList>>(System.Text.Json.JsonSerializer.Serialize(groups))!;
+Check(restored[0].Name == "AI" && !restored[0].ShowTileNames && restored[0].ShowLiveGauges);
+Check(restored[1].Name == "Gaming" && restored[1].ShowTileNames && !restored[1].ShowLiveGauges);
+
 foreach (var (theme, layout) in new[] { (true,false), (false,true), (true,true) })
 {
     var preset = DockPreset.Capture(source,theme,layout);
